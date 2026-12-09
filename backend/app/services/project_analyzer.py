@@ -5,7 +5,9 @@ Analyse les descriptions de projets pour suggérer des tâches, veilles, et dét
 
 import asyncio
 import json
-from app.services.model_registry import resolve_model, think_kwargs
+from app.services.model_registry import (
+    resolve_model, think_kwargs, llm_limits, messages_tokens, log_llm_call,
+)
 import logging
 import re
 from typing import List, Dict, Optional
@@ -97,8 +99,16 @@ class ProjectAnalyzer:
         thinking natif désactivé pour les modèles qwen3.x — sinon la réponse
         part dans le champ thinking et le JSON arrive vide."""
         model = resolve_model(self.model, "analyse")
+        # `num_predict` des appelants = longueur de réponse souhaitée ; le contexte
+        # est calculé d'après le prompt et le modèle (sans num_ctx, Ollama prenait
+        # sa valeur par défaut et tronquait en silence le début d'un long prompt)
+        options = {**options, **llm_limits(
+            model, messages_tokens(messages), options.get("num_predict", 4096)
+        )}
         kwargs = {"model": model, "messages": messages, "options": options, **think_kwargs(model)}
         response = await asyncio.to_thread(self.client.chat, **kwargs)
+        if log_llm_call("analyse de projet", model, options, response) == "length":
+            logger.warning(f"✂️ Analyse coupée par la limite de longueur ({model}) : JSON probablement incomplet")
         content = (response['message'].get('content') or '').strip()
         if not content:
             thinking = response['message'].get('thinking') or ''
@@ -134,19 +144,19 @@ class ProjectAnalyzer:
         return json.loads(repaired)
 
     def _get_llm_options(self) -> dict:
-        """Retourne les paramètres LLM optimisés pour le modèle courant."""
+        """Échantillonnage d'après la famille du modèle ; la longueur de réponse
+        (`num_predict`) est la même pour tous : 10-15 tâches avec sous-tâches et
+        prompts dépassent 4 096 tokens. Le contexte est calculé dans `_chat`."""
         if self._is_qwen3_model():
             return {
                 "temperature": 0.6,
                 "top_p": 0.9,
                 "num_predict": 8192,
-                "num_ctx": 32768,
                 "stop": ["</s>"],
             }
         return {
             "temperature": 0.7,
-            "top_p": 0.9,
-            "num_predict": 4096,
+            "num_predict": 8192,
         }
 
     def _summarize_ideation_transcript(self, transcript: list, max_chars: int = 6000) -> str:

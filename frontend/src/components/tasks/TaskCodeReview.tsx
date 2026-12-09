@@ -47,7 +47,13 @@ const languageFromPath = (path?: string): string => {
 const ROLE: Record<string, string> = { html: 'HTML', htm: 'HTML', css: 'CSS', js: 'JS' };
 const roleDe = (chemin: string) => ROLE[chemin.split('.').pop()?.toLowerCase() ?? ''];
 
-export const TaskCodeReview = ({ task }: { task: Task }) => {
+interface TaskCodeReviewProps {
+  task: Task;
+  /** Erreurs JavaScript relevées par l'aperçu, jointes à « Demander un ajustement » */
+  onErreurs?: (messages: string[]) => void;
+}
+
+export const TaskCodeReview = ({ task, onErreurs }: TaskCodeReviewProps) => {
   const [data, setData] = useState<ApercuTache | null>(null);
   const [onglet, setOnglet] = useState('apercu');
   const [pleinEcran, setPleinEcran] = useState(false);
@@ -81,6 +87,14 @@ export const TaskCodeReview = ({ task }: { task: Task }) => {
   const srcDoc = useMemo(() => (apercu ? assemblerApercu(apercu.entry, apercu.files) : ''), [apercu]);
 
   useEffect(() => { setConsoleApercu([]); }, [srcDoc, rechargement]);
+
+  // Remontées à la page de la tâche : sans elles, le modèle ne recevait que
+  // « il y a une erreur javascript » (tâche 568, six rejets sans le message)
+  const messagesErreur = useMemo(
+    () => [...new Set(consoleApercu.filter((m) => m.niveau === 'error').map((m) => m.message))],
+    [consoleApercu],
+  );
+  useEffect(() => { onErreurs?.(messagesErreur); }, [messagesErreur, onErreurs]);
 
   useEffect(() => {
     const recevoir = (e: MessageEvent) => {
@@ -177,7 +191,7 @@ export const TaskCodeReview = ({ task }: { task: Task }) => {
           />
           {erreurs.length > 0 && (
             <div className="px-3 py-2 border-t border-ink-line bg-danger/5 text-xs text-danger space-y-0.5">
-              <p className="font-medium">{erreurs.length} erreur(s) JavaScript : à signaler dans « Demander un ajustement »</p>
+              <p className="font-medium">{erreurs.length} erreur(s) JavaScript : jointes automatiquement à « Demander un ajustement »</p>
               {erreurs.slice(0, 5).map((m, i) => <p key={i} className="font-mono break-words">{m.message}</p>)}
             </div>
           )}

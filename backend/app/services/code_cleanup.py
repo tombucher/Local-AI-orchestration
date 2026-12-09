@@ -230,3 +230,34 @@ def fichier_plausible(code: Optional[str], chemin: Optional[str]) -> bool:
     if famille == 'js':
         return len(texte) >= 20 and bool(re.search(r'[;{}()=]', texte))
     return bool(texte)
+
+
+_OUVERTURE_FENCE = re.compile(r'^\s*```[\w.+-]*[ \t]*\n')
+_FERMETURE_FENCE = re.compile(r'\n?```\s*$')
+CHEVAUCHEMENT_MIN = 40  # en dessous, une coïncidence est trop probable
+
+
+def raccorder(debut: str, suite: str) -> str:
+    """Recolle la suite d'une réponse coupée par la limite de longueur.
+
+    Le modèle à qui l'on demande de continuer rouvre parfois une balise
+    ```js, ou recopie les dernières lignes avant d'enchaîner. On retire la balise
+    ouvrante, puis le plus long passage déjà écrit à la fin du début et répété
+    au début de la suite (au moins CHEVAUCHEMENT_MIN caractères).
+    """
+    if not suite:
+        return debut
+    # Une balise ouvrante au milieu d'un fichier casserait le code
+    suite = _OUVERTURE_FENCE.sub('', suite, count=1)
+    # Le début s'arrête sur une balise fermante : elle n'a plus lieu d'être
+    debut_net = _FERMETURE_FENCE.sub('', debut) if debut.rstrip().endswith('```') else debut
+
+    fenetre = min(len(debut_net), len(suite), 4000)
+    for k in range(fenetre, CHEVAUCHEMENT_MIN - 1, -1):
+        if debut_net.endswith(suite[:k]):
+            return debut_net + suite[k:]
+    # Recopie à partir d'un début de ligne (le modèle reprend la ligne coupée en entier)
+    derniere_ligne = debut_net.rsplit('\n', 1)[-1]
+    if len(derniere_ligne) >= 8 and suite.startswith(derniere_ligne):
+        return debut_net + suite[len(derniere_ligne):]
+    return debut_net + suite

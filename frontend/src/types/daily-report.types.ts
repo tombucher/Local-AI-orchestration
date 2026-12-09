@@ -54,6 +54,8 @@ export interface DailyReport {
   projects: ProjectStatus[];
   top_priorities: string[];
   recommendations: string[];
+  /** Rempli quand le texte de secours remplace un briefing que le modèle n'a pas rendu */
+  fallback_reason?: string | null;
   created_at: string;
 }
 

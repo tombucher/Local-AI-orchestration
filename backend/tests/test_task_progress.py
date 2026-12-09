@@ -84,7 +84,8 @@ def test_le_streaming_ollama_est_asynchrone():
 
     from app.services.llm_client import OllamaClient
 
-    for methode in (OllamaClient.generate_code, OllamaClient.generate_text):
+    # generate_code délègue chaque appel (et ses reprises) à _stream_chat
+    for methode in (OllamaClient._stream_chat, OllamaClient.generate_text):
         source = inspect.getsource(methode)
         assert "await self.async_client.chat(" in source, f"{methode.__name__} n'utilise pas AsyncClient"
         assert "async for chunk in" in source, f"{methode.__name__} itère le flux de façon bloquante"

@@ -33,6 +33,11 @@ class DailyReport(Base):
     top_priorities = Column(JSON)  # Liste des 3 actions prioritaires
     recommendations = Column(JSON)  # Liste des recommandations
 
+    # Rempli quand le modèle n'a pas rendu de briefing lisible et que le texte de
+    # secours a été enregistré à la place (du 29/09 au 01/12/2026, tous les
+    # briefings l'étaient sans que rien ne le dise). None = vrai briefing.
+    fallback_reason = Column(Text, nullable=True)
+
     # Métadonnées
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 

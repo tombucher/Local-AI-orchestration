@@ -68,6 +68,8 @@ class DailyReportResponse(BaseModel):
     projects: List[ProjectStatusResponse] = Field(default_factory=list)
     top_priorities: List[str] = Field(default_factory=list)
     recommendations: List[str] = Field(default_factory=list)
+    # Rempli si le texte de secours remplace un briefing que le modèle n'a pas rendu
+    fallback_reason: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -155,6 +157,7 @@ async def list_daily_reports(
                 projects=projects,
                 top_priorities=report_db.top_priorities or [],
                 recommendations=report_db.recommendations or [],
+                fallback_reason=report_db.fallback_reason,
                 created_at=report_db.created_at,
             )
         )
@@ -232,6 +235,7 @@ db: AsyncSession = Depends(get_db)
         projects=projects,
         top_priorities=report_db.top_priorities or [],
         recommendations=report_db.recommendations or [],
+        fallback_reason=report_db.fallback_reason,
         created_at=report_db.created_at,
     )
 
@@ -301,5 +305,6 @@ async def generate_daily_report(
         projects=projects,
         top_priorities=report_db.top_priorities,
         recommendations=report_db.recommendations,
+        fallback_reason=report_db.fallback_reason,
         created_at=report_db.created_at,
     )

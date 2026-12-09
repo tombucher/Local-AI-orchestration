@@ -16,12 +16,26 @@ import ollama
 
 from app.models.task import Task
 from app.core.config import settings
-from app.services.model_registry import resolve_model, think_kwargs
-from app.services.code_cleanup import strip_code_fences
+from app.services.model_registry import (
+    resolve_model, think_kwargs, llm_limits, messages_tokens, log_llm_call,
+)
+from app.services.code_cleanup import strip_code_fences, raccorder
 
 logger = logging.getLogger(__name__)
 
 DELAI_OLLAMA = 900.0  # secondes sans aucun morceau de réponse avant d'abandonner
+
+# Longueur de réponse demandée pour un fichier de code (≈ 1 200 lignes de JS).
+# Au-delà, la sortie coupée (done_reason « length ») est reprise là où elle
+# s'arrête, MAX_REPRISES fois au plus, au lieu d'être seulement signalée.
+SORTIE_CODE = 16384
+SORTIE_TEXTE = 8192
+MAX_REPRISES = 2
+CONSIGNE_REPRISE = (
+    "Ta réponse a été coupée par la limite de longueur. Continue EXACTEMENT là où elle "
+    "s'arrête, au caractère près : ne répète rien, n'ajoute aucun commentaire ni balise ```, "
+    "ne recommence pas le fichier."
+)
 
 class OllamaClient:
     """
@@ -78,121 +92,72 @@ class OllamaClient:
         """
         model = self._select_model(task, model_override, user_settings)
         is_qwen3 = self._is_qwen3_model(model)
-        # Vrai si la dernière sortie a été coupée par la limite de longueur
-        # (done_reason « length ») : le fichier est alors incomplet
+        # Doit être remis à zéro à chaque appel : le même client sert plusieurs
+        # fichiers d'une page, et un fichier coupé ne doit pas marquer le suivant.
+        # Vrai si la sortie est encore coupée après les reprises
         self.derniere_sortie_tronquee = False
         prompt = self._build_prompt(task, is_qwen3, workspace_context, document_context)
         system_prompt = self._build_system_prompt(is_qwen3)
-        options = self._get_llm_options(is_qwen3)
+
+        # Les images vont sur le message utilisateur ; Ollama les attend en base64
+        user_message = {'role': 'user', 'content': prompt}
+        if images:
+            user_message['images'] = images
+            logger.info(f"🖼 [TASK-{task.id}] {len(images)} image(s) de référence jointes")
+        messages = [{'role': 'system', 'content': system_prompt}, user_message]
+
+        start_time = time.time()
+        logger.info(f"🤖 [TASK-{task.id}] Starting generation with {model} (qwen3={is_qwen3})")
+        logger.info(f"🤖 [TASK-{task.id}] Prompt length: {len(prompt)} chars")
 
         try:
-            start_time = time.time()
-            logger.info(f"🤖 [TASK-{task.id}] Starting generation with {model} (qwen3={is_qwen3})")
-            logger.info(f"🤖 [TASK-{task.id}] Prompt length: {len(prompt)} chars")
-
             full_response = ""
-            thinking_buffer = ""  # Fallback : certains modèles qwen3 ne sortent que du thinking
-            first_token_time = None
-            chunk_count = 0
+            echanges = messages
+            for reprise in range(MAX_REPRISES + 1):
+                options = self._get_llm_options(is_qwen3, model, echanges, SORTIE_CODE)
+                morceau, thinking_buffer, done_reason = await self._stream_chat(
+                    task, model, echanges, options, f"code TASK-{task.id}"
+                    + (f" reprise {reprise}" if reprise else "")
+                )
 
-            # Les images vont sur le message utilisateur ; Ollama les attend en base64
-            user_message = {'role': 'user', 'content': prompt}
-            if images:
-                user_message['images'] = images
-                logger.info(f"🖼 [TASK-{task.id}] {len(images)} image(s) de référence jointes")
-
-            stream = await self.async_client.chat(
-                model=model,
-                messages=[
-                    {'role': 'system', 'content': system_prompt},
-                    user_message,
-                ],
-                stream=True,
-                options=options,
-                # qwen3.6+ ignore le « /no_think » du system prompt : il faut
-                # désactiver le thinking nativement (None = omis pour mistral & co)
-                **think_kwargs(model),
-            )
-
-            # Collecter les chunks en streaming
-            async for chunk in stream:
-                chunk_count += 1
-
-                logger.debug(f"[TASK-{task.id}] Chunk {chunk_count}: {chunk}")
-
-                if first_token_time is None:
-                    first_token_time = time.time()
-                    ttft = first_token_time - start_time
-                    logger.info(f"⚡ [TASK-{task.id}] First token received in {ttft:.2f}s")
-
-                # Capturer content ET thinking (qwen3 met parfois tout dans thinking)
-                if 'message' in chunk:
-                    msg = chunk['message']
-                    content = msg.get('content') or ''
-                    thinking = msg.get('thinking') or ''
-
-                    if content:
-                        full_response += content
-                        if chunk_count % 10 == 0:
-                            elapsed = time.time() - start_time
-                            logger.info(f"📝 [TASK-{task.id}] Chunk {chunk_count} | {len(full_response)} chars | {elapsed:.1f}s elapsed")
-                    elif thinking:
-                        thinking_buffer += thinking
-                        # Détection de boucle : si le thinking dépasse 8000 chars sans content,
-                        # le modèle est probablement bloqué dans une boucle de raisonnement
-                        if len(thinking_buffer) > 8000 and not full_response:
-                            logger.error(
-                                f"❌ [TASK-{task.id}] Boucle de thinking détectée ({len(thinking_buffer)} chars sans content) — abandon"
-                            )
-                            raise Exception(
-                                "Le modèle est entré dans une boucle de raisonnement infini. "
-                                "Essayez avec un modèle non-thinking (mistral) dans les paramètres."
-                            )
+                if reprise == 0:
+                    # Si seul thinking est rempli, c'est un échec (pas un fallback) :
+                    # le thinking contient du raisonnement interne, pas la réponse finale.
+                    if not morceau.strip() and thinking_buffer.strip():
+                        logger.error(
+                            f"❌ [TASK-{task.id}] Modèle bloqué en thinking ({len(thinking_buffer)} chars) sans produire de content — "
+                            f"essayer un autre modèle ou désactiver le thinking-mode"
+                        )
+                        raise Exception(
+                            "Le modèle est resté bloqué dans son raisonnement interne sans produire de réponse. "
+                            "Essayez avec un autre modèle (mistral) dans les paramètres."
+                        )
+                    if not morceau.strip():
+                        logger.error(f"❌ [TASK-{task.id}] No content received.")
+                        raise Exception("No content received from Ollama")
+                    full_response = morceau
                 else:
-                    logger.debug(f"[TASK-{task.id}] No message in chunk {chunk_count}")
+                    full_response = raccorder(full_response, morceau)
 
-                # Vérifier si c'est le dernier chunk (APRÈS avoir collecté le contenu)
-                # Note: Ollama envoie plusieurs chunks avec done=True, donc on continue la boucle
-                # jusqu'à ce qu'elle se termine naturellement
-                if chunk.get('done', False):
-                    if chunk.get('done_reason') == 'length':
-                        self.derniere_sortie_tronquee = True
-                        logger.warning(f"✂️ [TASK-{task.id}] Sortie coupée par la limite de longueur du modèle")
-                    end_time = time.time()
-                    total_time = end_time - start_time
-                    logger.info(f"✅ [TASK-{task.id}] Done chunk received ({chunk_count} chunks so far)")
-                    logger.info(f"   - Current output: {len(full_response)} chars")
-
-                    # Logs supplémentaires du modèle (seulement dans le dernier chunk final)
-                    if 'eval_count' in chunk:
-                        logger.info(f"📊 [TASK-{task.id}] Final Stats:")
-                        logger.info(f"   - Total time: {total_time:.2f}s")
-                        logger.info(f"   - TTFT: {ttft:.2f}s" if first_token_time else "   - TTFT: N/A")
-                        logger.info(f"   - Chunks: {chunk_count}")
-                        logger.info(f"   - Output: {len(full_response)} chars")
-                        if total_time > 0:
-                            logger.info(f"   - Speed: {len(full_response)/total_time:.0f} chars/s")
-                        logger.info(f"   - Tokens generated: {chunk.get('eval_count', 0)}")
-                        if 'eval_duration' in chunk:
-                            eval_duration_ms = chunk.get('eval_duration', 0) / 1_000_000
-                            logger.info(f"   - Eval duration: {eval_duration_ms:.0f}ms")
-
-            # Si seul thinking est rempli, c'est un échec (pas un fallback) :
-            # le thinking contient du raisonnement interne, pas la réponse finale.
-            if (not full_response or not full_response.strip()) and thinking_buffer.strip():
-                logger.error(
-                    f"❌ [TASK-{task.id}] Modèle bloqué en thinking ({len(thinking_buffer)} chars) sans produire de content — "
-                    f"essayer un autre modèle ou désactiver le thinking-mode"
+                if done_reason != 'length' or not morceau.strip():
+                    break
+                if reprise == MAX_REPRISES:
+                    # Toujours coupé : le bandeau le signale à l'écran
+                    self.derniere_sortie_tronquee = True
+                    logger.warning(
+                        f"✂️ [TASK-{task.id}] Sortie encore coupée après {MAX_REPRISES} reprises "
+                        f"({len(full_response)} chars)"
+                    )
+                    break
+                # Coupé par la limite de longueur : on reprend là où ça s'arrête
+                logger.info(
+                    f"↪️ [TASK-{task.id}] Sortie coupée à {len(full_response)} chars — "
+                    f"reprise {reprise + 1}/{MAX_REPRISES}"
                 )
-                raise Exception(
-                    "Le modèle est resté bloqué dans son raisonnement interne sans produire de réponse. "
-                    "Essayez avec un autre modèle (mistral) dans les paramètres."
-                )
-
-            # Vérification que nous avons bien reçu du contenu
-            if not full_response or len(full_response.strip()) == 0:
-                logger.error(f"❌ [TASK-{task.id}] No content received. Chunk count: {chunk_count}")
-                raise Exception("No content received from Ollama")
+                echanges = messages + [
+                    {'role': 'assistant', 'content': full_response},
+                    {'role': 'user', 'content': CONSIGNE_REPRISE},
+                ]
 
             # Nettoyage des tags <think> de qwen3
             if is_qwen3 and '<think>' in full_response:
@@ -206,13 +171,75 @@ class OllamaClient:
                 logger.info(f"🧹 [TASK-{task.id}] Fences Markdown retirées du code généré")
             full_response = unfenced
 
-            logger.info(f"✅ Code generated for task {task.id} ({len(full_response)} chars)")
+            total_time = time.time() - start_time
+            logger.info(f"✅ Code generated for task {task.id} ({len(full_response)} chars, {total_time:.1f}s)")
             return full_response
 
         except Exception as e:
             elapsed = time.time() - start_time
             logger.error(f"❌ [TASK-{task.id}] Generation failed after {elapsed:.2f}s: {e}")
             raise
+
+    async def _stream_chat(self, task: Task, model: str, messages: list, options: dict, contexte: str):
+        """Un appel en streaming. Renvoie (contenu, thinking, done_reason)."""
+        start_time = time.time()
+        full_response = ""
+        thinking_buffer = ""  # Fallback : certains modèles qwen3 ne sortent que du thinking
+        first_token_time = None
+        chunk_count = 0
+        done_reason = None
+
+        stream = await self.async_client.chat(
+            model=model,
+            messages=messages,
+            stream=True,
+            options=options,
+            # qwen3.6+ ignore le « /no_think » du system prompt : il faut
+            # désactiver le thinking nativement (None = omis pour mistral & co)
+            **think_kwargs(model),
+        )
+
+        async for chunk in stream:
+            chunk_count += 1
+            if first_token_time is None:
+                first_token_time = time.time()
+                logger.info(f"⚡ [TASK-{task.id}] First token received in {first_token_time - start_time:.2f}s")
+
+            # Capturer content ET thinking (qwen3 met parfois tout dans thinking)
+            if 'message' in chunk:
+                msg = chunk['message']
+                content = msg.get('content') or ''
+                thinking = msg.get('thinking') or ''
+                if content:
+                    full_response += content
+                    if chunk_count % 200 == 0:
+                        logger.info(
+                            f"📝 [TASK-{task.id}] Chunk {chunk_count} | {len(full_response)} chars | "
+                            f"{time.time() - start_time:.1f}s elapsed"
+                        )
+                elif thinking:
+                    thinking_buffer += thinking
+                    # Détection de boucle : si le thinking dépasse 8000 chars sans content,
+                    # le modèle est probablement bloqué dans une boucle de raisonnement
+                    if len(thinking_buffer) > 8000 and not full_response:
+                        logger.error(
+                            f"❌ [TASK-{task.id}] Boucle de thinking détectée ({len(thinking_buffer)} chars sans content) — abandon"
+                        )
+                        raise Exception(
+                            "Le modèle est entré dans une boucle de raisonnement infini. "
+                            "Essayez avec un modèle non-thinking (mistral) dans les paramètres."
+                        )
+
+            if chunk.get('done', False):
+                done_reason = log_llm_call(contexte, model, options, chunk)
+                total_time = time.time() - start_time
+                if total_time > 0:
+                    logger.info(
+                        f"📊 [TASK-{task.id}] {len(full_response)} chars en {total_time:.1f}s "
+                        f"({len(full_response) / total_time:.0f} chars/s)"
+                    )
+
+        return full_response, thinking_buffer, done_reason
 
     async def generate_text(self, task: Task, model_override: Optional[str] = None, user_settings: Optional[dict] = None) -> str:
         """
@@ -226,7 +253,9 @@ class OllamaClient:
         model = self._select_model(task, model_override, user_settings, model_type='text')
         is_qwen3 = self._is_qwen3_model(model)
         prompt = self._build_text_prompt(task, is_qwen3)
-        options = self._get_llm_options(is_qwen3)
+        options = self._get_llm_options(
+            is_qwen3, model, [{'role': 'user', 'content': prompt + ' ' * 6000}], SORTIE_TEXTE
+        )  # 6 000 car. de marge : la passe 2 ajoute jusqu'à 4 000 car. d'analyse
         start_time = time.time()
 
         logger.info(f"📝 [TASK-{task.id}] Starting TEXT generation with {model} (qwen3={is_qwen3}, two_pass={is_qwen3})")
@@ -301,6 +330,8 @@ class OllamaClient:
 
                 async for chunk in stream2:
                     chunk_count += 1
+                    if chunk.get('done', False):
+                        log_llm_call(f"texte TASK-{task.id} passe 2", model, options, chunk)
                     if 'message' in chunk:
                         content = chunk['message'].get('content') or ''
                         if content:
@@ -363,6 +394,7 @@ class OllamaClient:
                             thinking_buffer += thinking
 
                     if chunk.get('done', False):
+                        log_llm_call(f"texte TASK-{task.id}", model, options, chunk)
                         total_time = time.time() - start_time
                         logger.info(f"✅ [TASK-{task.id}] Text done ({chunk_count} chunks, {len(full_response)} chars, {total_time:.2f}s)")
 
@@ -427,32 +459,29 @@ class OllamaClient:
             'Utilise le format Markdown. Ne génère PAS de code sauf si explicitement demandé.'
         )
 
-    def _get_llm_options(self, is_qwen3: bool) -> dict:
-        """Options LLM adaptées au modèle"""
+    def _get_llm_options(self, is_qwen3: bool, model: str, messages: list, sortie: int) -> dict:
+        """Options d'un appel : limites d'après le modèle (registre), style d'après la famille.
+
+        Les limites (`num_ctx`, `num_predict`) ne dépendent plus du nom : un modèle
+        que le code ne connaît pas reçoit ce dont l'appel a besoin, dans la limite
+        de ce qu'il annonce et de OLLAMA_NUM_CTX_MAX.
+        """
+        limites = llm_limits(model, messages_tokens(messages), sortie)
         if is_qwen3:
             return {
+                **limites,
                 'temperature': 0.6,
-                'num_ctx': 32768,
-                # 8192 coupait le script d'une page riche (31 000 caractères) en
-                # pleine ligne ; le prompt d'une page en trois fichiers reste
-                # sous 10 000 tokens, 16 384 de sortie tiennent dans le contexte
-                'num_predict': 16384,
                 'top_p': 0.9,
                 'top_k': 40,
                 'repeat_penalty': 1.05,
-                # /no_think bloque le mode thinking de qwen3 — sinon le modèle peut
-                # rester bloqué dans le thinking sans jamais émettre de content
                 'stop': ['<|im_end|>'],
             }
+        # Échantillonnage : on laisse au modèle ses réglages recommandés (Modelfile)
+        # hormis la température. L'ancien repeat_penalty 1.1 pénalisait les
+        # répétitions… qui sont la nature même du code (indentation, mots-clés).
         return {
+            **limites,
             'temperature': 0.7,
-            # Le contexte d'atelier (plan de fichiers + code des autres tâches)
-            # dépasse largement 4096 tokens : sans ça le prompt est tronqué.
-            'num_ctx': 16384,
-            'num_predict': 4096,
-            'top_p': 0.9,
-            'top_k': 40,
-            'repeat_penalty': 1.1,
             # Pas de stop '' (coupe au 1er token sur Ollama récent) ni '\n\n\n'
             # (tronque le code contenant deux lignes vides consécutives)
             'stop': ['</s>'],

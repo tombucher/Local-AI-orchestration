@@ -366,7 +366,10 @@ class UnifiedOrchestrator:
             await self._ajuster_un_fichier(task, model, workspace.text, fichiers_page, existants, cible,
                                            reference, documents.images)
             return
-        if cible:
+        # Tâche à un seul fichier : le workspace montre sa version actuelle au
+        # modèle, qui la corrige (avant : code effacé, réécrit de zéro)
+        corrige_le_sien = bool(cible) and not workspace.bundle and cible == workspace.a_corriger
+        if cible and not corrige_le_sien:
             metadata.pop('fichier_a_ajuster', None)
             task.task_metadata = metadata  # cible introuvable : on régénère tout
 
@@ -389,6 +392,7 @@ class UnifiedOrchestrator:
             metadata['fichiers_tronques'] = list(split_multi_file(code)) or [workspace.own_path or 'le résultat']
         else:
             metadata.pop('fichiers_tronques', None)
+        metadata.pop('fichier_a_ajuster', None)  # corrigé : la prochaine relance repart du résultat
         task.task_metadata = metadata
 
         # Figer le fichier attribué par le plan : les tâches suivantes s'y réfèrent

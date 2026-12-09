@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     OLLAMA_MODEL_DEVSTRAL: str = "devstral-small-2"
     OLLAMA_MODEL_CODE: str = "mistral:7b-instruct-q4_K_M"  # Utilise Mistral qui fonctionne mieux avec le streaming
     OLLAMA_MODEL_PROMPT: str = "gemma4:12b-mlx"  # Modèle rapide : requêtes de veille, scoring, briefing
+    # Plafond du contexte demandé à Ollama (prompt + réponse, en tokens). Les modèles
+    # récents en annoncent jusqu'à 1 million, mais la mémoire du cache KV grandit
+    # avec : chaque appel ne demande que ce dont il a besoin, dans cette limite.
+    OLLAMA_NUM_CTX_MAX: int = 65536
 
     # Orchestrator
     ORCHESTRATOR_INTERVAL_MINUTES: int = 2  # Intervalle entre chaque exécution du scheduler

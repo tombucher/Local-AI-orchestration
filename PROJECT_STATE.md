@@ -1,12 +1,21 @@
 # 🚀 Orchestrateur IA — état du projet
 
-**Dernière mise à jour : 11 novembre 2026**
+**Dernière mise à jour : 9 décembre 2026**
 
 ## 📝 Ce que fait l'outil
 
 Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numérique + tech. Il **pilote** les projets (fiches `.md` dans des dossiers du Mac, décomposition en tâches, dépendances, priorité, pause et sommeil), **passe à l'action** (génération de code et de documents, veille textuelle, visuelle et appels à projets) et **donne envie de faire** (briefing du matin, ce qui t'attend, prochaine action évidente, relance des projets qui dorment).
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
+
+## 🗓 9 décembre 2026 — lot 0 du brief « assistant du matin » : réparer avant d'ajouter
+
+Voir `BRIEF-ASSISTANT.md`. Chaque diagnostic a été vérifié dans le code, les logs et la sauvegarde du 01/12 avant correction.
+
+- **Sauvegardes vides** (06, 07 et 09/12 : 20 octets, un gzip vide). Cause lue dans les logs de `db-backup` : `pg_dump … Connection refused`. Quand Docker Desktop relance les conteneurs lui-même, il ignore `depends_on: service_healthy` et le dump part avant Postgres (déjà les 11 et 16/11). `pg_dump | gzip > f && …` ne voyait que le code de sortie de gzip, et la purge à 14 jours tournait quand même. Nouveau script `db-backup/sauvegarde.sh` : attend `pg_isready`, écrit dans un fichier temporaire gardé seulement si `pg_dump` réussit (`pipefail`) et que le dump se termine par sa ligne de fin, purge seulement après une sauvegarde valide en gardant toujours les 3 dernières bonnes, retente au bout d'une heure. Vérifié : Postgres injoignable, mot de passe faux, purge (dossier jetable), puis restauration de la nouvelle sauvegarde dans une base jetable : 130 tâches, 32 projets, même révision que la vraie base. Les bonnes sauvegardes des 24/11, 27/11 et 01/12 sont copiées en `backups/garde-*.sql.gz`, que la purge ignore.
+- **Code coupé vers 250 lignes.** Les limites dépendaient du nom du modèle : « qwen3 » → 16 384 tokens de réponse, tout autre → 4 096. `inkling-2-mini` (réglage actuel) et `qwen4` annoncent pourtant 1 048 576 tokens de contexte ; tâche 568 : 9 576 caractères, coupée. Désormais `model_registry` lit le contexte maximal via `/api/show` (`context_length`) et calcule chaque appel (`llm_limits`) : contexte = prompt estimé + réponse + marge, arrondi par paliers (8k, 16k, 32k, 64k : pas de rechargement du modèle à chaque appel), plafonné par `OLLAMA_NUM_CTX_MAX` (65 536) et par le modèle ; si le prompt prend la place, la réponse est réduite plutôt que le prompt tronqué. Appliqué au code, au texte, à l'analyse de projet (qui n'envoyait aucun `num_ctx`), à l'idéation (4 096 fixes) et aux documents (16 384 fixes). Une ligne `🧮 LLM …` par appel : modèle, `num_ctx`, `num_predict`, tokens du prompt et de la réponse, `done_reason`. Sur `length`, la génération de code **reprend là où elle s'arrête** (2 reprises au plus, raccord sans balise ni répétition : `code_cleanup.raccorder`) ; le bandeau « coupé » ne reste que si c'est encore coupé après. Hors Qwen 3, plus de `repeat_penalty 1.1` (il pénalise la répétition, nature même du code) : le modèle garde ses réglages recommandés. Le style propre à Qwen 3 (`/no_think`, double passe des textes, jeton d'arrêt) reste réservé à Qwen 3. Mesuré avec `inkling-2-mini` : un fichier JS de **2 277 lignes** (79 898 caractères) sort complet en 13 min, une reprise après 16 384 tokens, syntaxe valide au raccord (`node --check`) ; contexte 32 768, 25 Go en mémoire (`ollama ps`).
+- **Briefing générique depuis le 29/09.** Confirmé en rejouant le prompt réel du 01/12 : 22 projets, réponse limitée à 800 tokens, `done_reason: length`, JSON coupé ; il en faut ~1 000 à 1 300. Le basculement coïncide avec l'import des dossiers du Mac (3 projets le 28/09, 20 le 29). La réponse grandit avec le nombre de projets (`sortie_briefing`) ; le même prompt rejoué rend les 22 projets avec leurs vrais noms. Un repli est journalisé avec la fin de la réponse et enregistré (`daily_reports.fallback_reason`, migration `add_daily_report_fallback`) ; le journal affiche « Briefing de secours : … ».
+- **Corrections de bug qui n'aboutissaient pas** (tâche 568, six rejets). Trois causes : le plan de fichiers lui donnait `app-2.js`, fichier neuf qu'aucune page ne charge ; au rejet son code était effacé ; l'erreur de l'aperçu n'était jamais transmise (« il y a une erreur javascript »). Une tâche de correction (« Correction… », « Corriger… », « bug »…, pas une tâche de création) vise désormais le fichier existant et reçoit sa version actuelle en entier avec la consigne de le réécrire corrigé ; « Demander un ajustement » sur une tâche à un seul fichier corrige son code au lieu de le jeter ; les erreurs de la console de l'aperçu sont jointes automatiquement, message exact compris.
 
 ## 🗓 Novembre 2026 — passe « simple et utile au quotidien »
 
@@ -94,7 +103,7 @@ Constat au 11/11 : 64 tâches « créées » dormaient, 0 en file, 0 à valider 
 - Scheduler (queue toutes les 2 min, veilles toutes les 15 min, watchdog 5 min, fiches `.md` toutes les 30 s, briefing 8h heure de Paris rattrapé au réveil), retry avec backoff.
 - **Registre de modèles** : si un modèle Ollama configuré n'existe plus, repli automatique sur un modèle installé ; thinking désactivé par détection de capacités.
 - Design system « journal d'atelier » (papier/encre/vermillon, Fraunces + Archivo), PWA installable.
-- **~300 tests** backend (`./run_tests.sh`), sauvegardes Postgres quotidiennes (`./backups/`), rotation des logs.
+- **~370 tests** backend (`./run_tests.sh`), sauvegardes Postgres quotidiennes (`./backups/`), rotation des logs.
 
 ## 🔒 Sécurité (audit du 19/09/2026)
 - Isolation par utilisateur sur tous les endpoints ; 401 sans jeton, 404 sur les données d'autrui.
@@ -105,7 +114,7 @@ Constat au 11/11 : 64 tâches « créées » dormaient, 0 en file, 0 à valider 
 ## 🤖 Modèles Ollama
 | Usage | Modèle | Réglage |
 |---|---|---|
-| Code, documents, analyse, idéation | `qwen3.8:27b-mlx` | Paramètres (par utilisateur) |
+| Code, documents, analyse, idéation | au choix dans Paramètres (déc. 2026 : `inkling-2-mini:26b-a5b-nvfp4` ; `qwen4:35b-a3b-nvfp4` installé ; `qwen3.8` désinstallé) | Paramètres (par utilisateur) |
 | Requêtes de veille, scoring, briefing | `gemma4:12b-mlx` | `OLLAMA_MODEL_PROMPT` dans `.env` |
 
 Les modèles changent souvent : ne jamais coder un nom en dur, passer par `backend/app/services/model_registry.py`. Préférer les variantes `-mlx` (Apple Silicon).

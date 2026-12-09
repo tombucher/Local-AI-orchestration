@@ -26,6 +26,7 @@ interface TaskResultPanelProps {
   onStartEditing: () => void;
   onCancelEditing: () => void;
   onRefine?: (refinement: VeilleRefinePayload) => Promise<void>;
+  onErreursApercu?: (messages: string[]) => void;
 }
 
 /** Y a-t-il quelque chose à afficher ? */
@@ -48,7 +49,7 @@ const EditButton = ({ onClick }: { onClick: () => void }) => (
 
 export const TaskResultPanel = ({
   task, veilleResults, veilleTotal, veilleLoading,
-  isEditing, editedCode, onEditedCodeChange, onStartEditing, onCancelEditing, onRefine,
+  isEditing, editedCode, onEditedCodeChange, onStartEditing, onCancelEditing, onRefine, onErreursApercu,
 }: TaskResultPanelProps) => {
   if (!hasGeneratedContent(task, veilleResults)) return null;
 
@@ -151,7 +152,7 @@ export const TaskResultPanel = ({
         </div>
         {canEdit && <EditButton onClick={onStartEditing} />}
       </div>
-      <TaskCodeReview task={task} />
+      <TaskCodeReview task={task} onErreurs={onErreursApercu} />
     </Card>
   );
 };

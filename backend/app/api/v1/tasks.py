@@ -812,8 +812,10 @@ async def reject_task(
     task.validation_notes = rejection.notes
     task.started_at = None
     fichiers_page = (task.task_metadata or {}).get('artifact_files') or []
-    if rejection.fichier and rejection.fichier in fichiers_page:
-        # Un seul fichier à corriger : le code reste, la génération ne réécrira que lui
+    fichier_unique = (task.task_metadata or {}).get('artifact_path')
+    if rejection.fichier and (rejection.fichier in fichiers_page or rejection.fichier == fichier_unique):
+        # Un fichier à corriger (l'un des trois d'une page, ou le seul de la tâche) :
+        # le code reste, la génération le corrige au lieu de tout réécrire de zéro
         task.task_metadata = {**(task.task_metadata or {}), 'fichier_a_ajuster': rejection.fichier}
     else:
         task.generated_code = None  # Nettoyer le code rejeté

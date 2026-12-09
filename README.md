@@ -83,15 +83,21 @@ Le premier démarrage construit les images (quelques minutes). Puis créer un co
 ./atelier.command                          # ouvrir l'atelier (idempotent)
 ./atelier.command stop                     # tout arrêter
 docker compose logs -f backend             # logs du backend
-./run_tests.sh                             # tests backend (~300)
+./run_tests.sh                             # tests backend (~370)
 docker compose up -d --build backend       # rebuild après changement de dépendances
 docker compose exec backend alembic upgrade head
-ls backups/                                # sauvegardes Postgres quotidiennes (14 jours)
+ls backups/                                # sauvegardes Postgres quotidiennes (14 jours, 3 au moins)
+docker logs orchestrator-db-backup         # « backup: … » ou « ÉCHEC — … »
 ```
 
-Restaurer une sauvegarde :
+Sauvegardes (`db-backup/sauvegarde.sh`) : une par jour, gardée seulement si le dump est complet ; un échec est retenté une heure plus tard et ne purge rien. Les fichiers qui ne commencent pas par `orchestrator-` (ex. `garde-…`) ne sont jamais purgés.
+
+Vérifier une sauvegarde en la restaurant dans une base jetable (la vraie base n'est pas touchée) :
 ```bash
-gunzip -c backups/orchestrator-YYYYMMDD-HHMM.sql.gz | docker compose exec -T postgres psql -U orchestrator_user orchestrator
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" restauration_essai'
+gunzip -c backups/orchestrator-YYYYMMDD-HHMM.sql.gz | docker compose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d restauration_essai'
+docker compose exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d restauration_essai -c "select count(*) from tasks"'
+docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" restauration_essai'
 ```
 
 | Problème | Piste |

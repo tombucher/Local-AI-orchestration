@@ -4,6 +4,7 @@ Analyse tous les projets actifs et génère un rapport avec suggestions d'action
 """
 
 import json
+import logging
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 from pydantic import BaseModel, Field
@@ -13,6 +14,8 @@ from app.models.task import Task, TaskPriority, TaskStatus
 from app.models.project import Project
 from app.services.project_analyzer import ProjectAnalyzer, Blocker
 from app.services.modules.analyzer import AnalyzerModule
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -55,6 +58,8 @@ class DailyReport(BaseModel):
     top_priorities: List[str] = Field(default_factory=list)  # Top 3 actions du jour
     blockers_count: int
     recommendations: List[str] = Field(default_factory=list)
+    # Raison du repli sur le texte de secours (None : le modèle a répondu)
+    fallback_reason: Optional[str] = None
 
 
 # ============================================================
@@ -151,6 +156,7 @@ class DailyReviewService:
             top_priorities=ai_summary.get("top_priorities", []),
             blockers_count=len(all_blockers),
             recommendations=ai_summary.get("recommendations", []),
+            fallback_reason=ai_summary.get("fallback_reason"),
         )
 
         return report
@@ -360,6 +366,15 @@ class DailyReviewService:
 
         return recommendations[:3]  # Max 3 actions par projet
 
+    @staticmethod
+    def sortie_briefing(nb_projets: int) -> int:
+        """Longueur de réponse du briefing : une action par projet (~60 tokens).
+
+        800 tokens fixes suffisaient pour 3 projets ; à 20 (import des dossiers
+        du Mac, 29/09/2026), le JSON était coupé à chaque fois.
+        """
+        return max(1200, 500 + 90 * nb_projets)
+
     async def _generate_ai_summary(
         self,
         user_id: int,
@@ -430,12 +445,14 @@ RÉPONDS UNIQUEMENT EN JSON VALIDE (sans markdown) :
   "recommendations": ["…"]
 }}"""
 
+        response = ""
         try:
             # Modèle rapide (OLLAMA_MODEL_PROMPT) : trois phrases et trois actions ne
             # justifient pas le gros modèle, qui faisait attendre le briefing plusieurs
             # minutes à l'ouverture de l'outil.
             response = await self.text_generator._generate_text_async(
-                prompt, model=self.text_generator._FAST_FALLBACK_MODEL
+                prompt, model=self.text_generator._FAST_FALLBACK_MODEL,
+                sortie=self.sortie_briefing(len(projects)),
             )
 
             summary = ProjectAnalyzer._parse_json_lenient(response.strip())
@@ -459,12 +476,21 @@ RÉPONDS UNIQUEMENT EN JSON VALIDE (sans markdown) :
             return summary
 
         except Exception as e:
-            print(f"❌ Erreur génération résumé IA: {e}")
+            # Visible dans les logs ET à l'écran (fallback_reason) : jusqu'ici un
+            # simple print, et le texte de secours passait pour un vrai briefing
+            logger.error(
+                f"❌ Briefing illisible, texte de secours ({len(projects)} projets) : {e} — "
+                f"réponse ({len(response)} car.) se terminant par : {response[-300:]!r}"
+            )
             # Fallback manuel
             for p in projects:
                 if p.ready_task_titles and not p.next_obvious_action:
                     p.next_obvious_action = f"Reprendre « {p.ready_task_titles[0]} »"
             return {
+                "fallback_reason": (
+                    "le modèle n'a pas répondu" if not response.strip()
+                    else "la réponse du modèle était incomplète ou illisible"
+                ),
                 "summary": f"Tu as {len(projects)} projet(s) en cours. "
                            f"{'Quelques points méritent ton attention aujourd' + chr(39) + 'hui.' if blockers else 'La voie est libre — choisis un projet et avance.'}",
                 "top_priorities": [

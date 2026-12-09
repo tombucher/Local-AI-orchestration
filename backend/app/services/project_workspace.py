@@ -39,6 +39,9 @@ class WorkspaceContext:
     # Page autonome écrite en trois fichiers (HTML, CSS, JS), un appel au
     # modèle chacun ; vide si la tâche produit un seul fichier
     bundle: List[str] = field(default_factory=list)
+    # Tâche de correction : le fichier qu'elle corrige et sa version actuelle,
+    # montrée en entier au modèle (il corrige au lieu de réécrire de mémoire)
+    a_corriger: Optional[str] = None
 
 # Budget de caractères pour le code des autres tâches injecté dans le prompt.
 # 4 000 par fichier coupait un HTML ordinaire en deux : le CSS et le JS ne
@@ -157,6 +160,20 @@ _CREATION = re.compile(
     r'^\s*(d[ée]velopp|cr[ée]ation|cr[ée]er|r[ée]alis|impl[ée]ment|programm|cod(?:er|age)|ajout|construction)',
     re.IGNORECASE)
 _WEB = ('.html', '.htm', '.css', '.js', '.mjs')
+# « Correction bug », « Corriger l'erreur JS », « Réparer l'export »… : une tâche
+# qui répare un fichier existant au lieu d'en créer un
+_CORRECTION = re.compile(
+    r'\b(correction|corrige[rz]?\b|bugs?\b|bogue|d[ée]bog|debug|r[ée]par|fix\b|erreurs?\s+(js|javascript|css|html))',
+    re.IGNORECASE)
+_SUFFIXE_DOUBLON = re.compile(r'^(?P<racine>.+)-\d+(?P<ext>\.[\w]+)$')
+
+
+def est_correction(task: Task) -> bool:
+    """Tâche qui répare l'existant. Une tâche de création (« Développement… avec
+    gestion des erreurs ») n'en est pas une, même si sa description parle d'erreurs."""
+    if _CREATION.match(task.title or ''):
+        return False
+    return bool(_CORRECTION.search(' '.join(filter(None, [task.title, task.description]))))
 
 
 def build_file_plan(tasks: List[Task]) -> Dict[int, Optional[str]]:
@@ -177,6 +194,17 @@ def build_file_plan(tasks: List[Task]) -> Dict[int, Optional[str]]:
         if not path:
             plan[task.id] = None
             continue
+        # Une correction vise le fichier existant : « Correction bug » sur un
+        # projet dont app.js est écrit devenait app-2.js, un fichier neuf qu'aucune
+        # page ne charge (tâche 568 : six rejets, l'erreur jamais corrigée)
+        if est_correction(task):
+            doublon = _SUFFIXE_DOUBLON.match(path)
+            if doublon and f"{doublon['racine']}{doublon['ext']}" in used:
+                path = f"{doublon['racine']}{doublon['ext']}"
+            if path in used:
+                used[path] = task.id
+                plan[task.id] = path
+                continue
         if path in used:
             stem, _, extension = path.rpartition('.')
             counter = 2
@@ -313,6 +341,7 @@ async def build_workspace_context(
     own_path = plan.get(task.id)
     bundle = bundle_paths(own_path, plan, task.id)
     dependency_ids = set(await _dependency_ids(db, task.id))
+    a_corriger, version_actuelle, source_id = _fichier_a_corriger(task, siblings, plan, own_path, bundle)
 
     sections: List[str] = ["## Contexte partagé du projet"]
 
@@ -344,6 +373,8 @@ async def build_workspace_context(
     if bundle:
         rules.append(f"1. Cette tâche produit trois fichiers, `{bundle[0]}`, `{bundle[1]}` et `{bundle[2]}`, "
                      "écrits un par un : à chaque étape, UNIQUEMENT le fichier demandé.")
+    elif a_corriger:
+        rules.append(f"1. Tu corriges `{own_path}` : réponds avec ce fichier ENTIER, corrigé, rien d'autre.")
     elif own_path:
         rules.append(f"1. Tu produis UNIQUEMENT le contenu de `{own_path}`, rien d'autre.")
     else:
@@ -385,7 +416,8 @@ async def build_workspace_context(
 
     # --- Code déjà produit --------------------------------------------------
     # Les dépendances d'abord : ce sont les contrats que la tâche courante doit respecter.
-    with_code = [s for s in siblings if s.id != task.id and (s.generated_code or '').strip()]
+    # (la tâche dont on corrige le fichier est montrée en entier plus bas)
+    with_code = [s for s in siblings if s.id not in (task.id, source_id) and (s.generated_code or '').strip()]
     with_code.sort(key=lambda s: (0 if s.id in dependency_ids else 1, s.id))
 
     budget = MAX_CONTEXT_CHARS
@@ -407,4 +439,48 @@ async def build_workspace_context(
         sections.append("\n### Code déjà produit par les autres tâches\nAucun pour l'instant : "
                         "respecte strictement le plan de fichiers ci-dessus pour rester compatible.")
 
-    return WorkspaceContext(text='\n'.join(sections), own_path=own_path, file_plan=plan, bundle=bundle)
+    if a_corriger:
+        corps = version_actuelle[:MAX_CHARS_PAGE]
+        coupe = "\n… (tronqué)" if len(version_actuelle) > MAX_CHARS_PAGE else ""
+        sections.append(
+            f"\n### Fichier à corriger : `{a_corriger}` (version actuelle, complète)\n"
+            f"```{_language_for(a_corriger)}\n{corps}{coupe}\n```\n"
+            f"\n### À faire maintenant : réécris `{a_corriger}` EN ENTIER, corrigé.\n"
+            "Corrige ce que signale le feedback (dont les erreurs relevées par la console de l'aperçu, "
+            "avec leur message exact) et tout ce qui en est la cause. Garde ce qui fonctionne, ainsi que "
+            "les id, classes et noms de fonctions utilisés par les autres fichiers. N'abrège rien : pas de "
+            "« … » ni de « reste inchangé », le fichier sera remplacé tel que tu l'écris."
+        )
+
+    return WorkspaceContext(text='\n'.join(sections), own_path=own_path, file_plan=plan, bundle=bundle,
+                            a_corriger=a_corriger)
+
+
+def _fichier_a_corriger(task: Task, siblings: List[Task], plan: Dict[int, Optional[str]],
+                        own_path: Optional[str], bundle: List[str]):
+    """(chemin, version actuelle, id de la tâche qui l'a écrite) si la tâche corrige un fichier.
+
+    Deux cas :
+    - « Demander un ajustement » sur une tâche à un seul fichier : on corrige SA
+      version (gardée au rejet), au lieu de tout réécrire de zéro ;
+    - tâche de correction (« Correction bug ») : on corrige la dernière version
+      du fichier écrite par une autre tâche.
+    """
+    if not own_path or bundle:
+        return None, None, None
+    metadata = task.task_metadata or {}
+    propre = (task.generated_code or '').strip()
+    if metadata.get('fichier_a_ajuster') == own_path and propre:
+        return own_path, propre, None
+    if not est_correction(task):
+        return None, None, None
+    for sibling in sorted(siblings, key=lambda t: t.id, reverse=True):
+        code = (sibling.generated_code or '').strip()
+        if sibling.id == task.id or not code:
+            continue
+        plusieurs = split_multi_file(code)
+        fichiers = plusieurs or ({plan[sibling.id]: code} if plan.get(sibling.id) else {})
+        if own_path in fichiers:
+            # Une tâche à plusieurs fichiers garde les autres dans le contexte
+            return own_path, fichiers[own_path].strip(), None if plusieurs else sibling.id
+    return None, None, None

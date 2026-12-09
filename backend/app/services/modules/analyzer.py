@@ -15,7 +15,9 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 import ollama
 from app.core.config import settings
-from app.services.model_registry import resolve_model, think_kwargs
+from app.services.model_registry import (
+    resolve_model, think_kwargs, llm_limits, estimer_tokens, log_llm_call,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,8 @@ class AnalyzerModule:
         résolu vers un modèle réellement installé."""
         return resolve_model(settings.OLLAMA_MODEL_PROMPT, "rapide")
 
-    def _generate_text(self, prompt: str, model: str = "mistral:7b-instruct-q4_K_M") -> str:
+    def _generate_text(self, prompt: str, model: str = "mistral:7b-instruct-q4_K_M",
+                       sortie: int = 800) -> str:
         """
         Génère du texte avec Ollama (SYNCHRONE — bloque le thread appelant)
 
@@ -63,6 +66,12 @@ class AnalyzerModule:
         # on utilise directement le modèle rapide — plus fiable et 3x plus rapide.
         # Modèle réellement installé ; thinking désactivé nativement si supporté
         effective_model = resolve_model(model, "analyzer")
+        # `sortie` : 800 tokens suffisent au scoring (SCORE/RAISON…) ; le briefing,
+        # une action par projet, demande davantage (voir daily_review_service)
+        options = {
+            'temperature': 0.3,  # Bas pour plus de cohérence
+            **llm_limits(effective_model, estimer_tokens(prompt) + 50, sortie),
+        }
 
         try:
             response = self.client.chat(
@@ -77,12 +86,17 @@ class AnalyzerModule:
                         'content': prompt
                     }
                 ],
-                options={
-                    'temperature': 0.3,  # Bas pour plus de cohérence
-                    'num_predict': 800,
-                },
+                options=options,
                 **think_kwargs(effective_model),
             )
+            if log_llm_call("analyzer", effective_model, options, response) == "length":
+                # Un JSON coupé sera illisible : l'appelant échouera au parsing, ce
+                # message dit pourquoi (le briefing retombait en silence sur son texte
+                # de secours depuis septembre, 800 tokens pour 20 projets)
+                logger.warning(
+                    f"✂️ Réponse de {effective_model} coupée à {options['num_predict']} tokens "
+                    f"(prompt ≈{estimer_tokens(prompt)} tokens)"
+                )
             content = response['message'].get('content') or ''
             if not content.strip():
                 raise RuntimeError(f"Le modèle {effective_model} n'a produit aucun contenu")
@@ -91,12 +105,13 @@ class AnalyzerModule:
             logger.error(f"LLM generation failed: {e}")
             raise
 
-    async def _generate_text_async(self, prompt: str, model: str = "mistral:7b-instruct-q4_K_M") -> str:
+    async def _generate_text_async(self, prompt: str, model: str = "mistral:7b-instruct-q4_K_M",
+                                   sortie: int = 800) -> str:
         """
         Version async de _generate_text — exécute l'appel sync Ollama dans un thread
         pour ne pas bloquer l'event loop asyncio.
         """
-        return await asyncio.to_thread(self._generate_text, prompt, model)
+        return await asyncio.to_thread(self._generate_text, prompt, model, sortie)
 
     async def analyze_relevance(
         self,

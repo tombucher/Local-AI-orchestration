@@ -61,6 +61,8 @@ export const TaskDetail = () => {
   const [editedCode, setEditedCode] = useState('');
   const [regenInstructions, setRegenInstructions] = useState('');
   const [showRegenInput, setShowRegenInput] = useState(false);
+  // Erreurs JavaScript relevées par l'aperçu, jointes à « Demander un ajustement »
+  const [erreursApercu, setErreursApercu] = useState<string[]>([]);
 
   // Résultats de veille / financements
   const [veilleResults, setVeilleResults] = useState<VeilleResult[]>([]);
@@ -144,7 +146,13 @@ export const TaskDetail = () => {
   // L'ajustement relance aussitôt la génération : avant, la tâche restait
   // « prête » sans repartir, et il fallait encore cliquer « Lancer »
   const handleAdjust = (notes?: string, fichier?: string) => run(async () => {
-    await rejectTask(task.id, notes || 'Ajustement demandé', fichier);
+    const erreurs = erreursApercu.length
+      ? `\n\nErreurs relevées par la console de l'aperçu (messages exacts) :\n${erreursApercu.map((m) => `- ${m}`).join('\n')}`
+      : '';
+    // Tâche à un seul fichier : le modèle corrige ce fichier au lieu de le réécrire de zéro
+    const page: string[] = task.metadata?.artifact_files ?? [];
+    const cible = fichier ?? (page.length === 0 ? task.metadata?.artifact_path : undefined);
+    await rejectTask(task.id, `${notes || 'Ajustement demandé'}${erreurs}`, cible);
     await generateTask(task.id);
     setModalType(null);
     await refresh();
@@ -216,6 +224,7 @@ export const TaskDetail = () => {
       onStartEditing={() => { setIsEditing(true); setEditedCode(task.generated_code || ''); }}
       onCancelEditing={() => { setIsEditing(false); setEditedCode(''); }}
       onRefine={handleVeilleRefine}
+      onErreursApercu={setErreursApercu}
     />
   );
 
@@ -355,6 +364,7 @@ export const TaskDetail = () => {
         taskTitle={task.title}
         loading={actionLoading}
         fichiers={task.metadata?.artifact_files ?? []}
+        erreurs={erreursApercu}
       />
 
       <ConfirmDialog

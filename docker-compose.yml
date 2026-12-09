@@ -183,18 +183,20 @@ services:
     logging: *default-logging
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}
+      PGHOST: postgres
+      PGUSER: orchestrator_user
+      PGDATABASE: orchestrator
     volumes:
       - ./backups:/backups
+      - ./db-backup/sauvegarde.sh:/sauvegarde.sh:ro
+    # depends_on ne vaut qu'au `docker compose up` : quand Docker Desktop relance
+    # les conteneurs lui-même, le script attend Postgres (pg_isready) avant le dump
     depends_on:
       postgres:
         condition: service_healthy
-    entrypoint: >
-      sh -c 'while true; do
-        f=/backups/orchestrator-$$(date +%Y%m%d-%H%M).sql.gz;
-        pg_dump -h postgres -U orchestrator_user orchestrator | gzip > "$$f" && echo "backup: $$f";
-        find /backups -name "orchestrator-*.sql.gz" -mtime +14 -delete;
-        sleep 86400;
-      done'
+    # Fichier temporaire gardé seulement si le dump est complet ; purge après une
+    # sauvegarde valide uniquement, en gardant toujours les 3 dernières bonnes
+    entrypoint: ["sh", "/sauvegarde.sh"]
     restart: unless-stopped
 
 volumes:

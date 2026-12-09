@@ -1,6 +1,6 @@
 # Architecture technique — Orchestrateur IA
 
-Mise à jour : 11 novembre 2026.
+Mise à jour : 9 décembre 2026.
 
 ## 📁 Racine
 
@@ -9,6 +9,7 @@ orchestrateur-ia/
 ├── .env.example            # Variables d'environnement (copier en .env)
 ├── atelier.command         # Ouvrir l'atelier d'un double-clic (Docker, Ollama, services, migrations)
 ├── docker-compose.yml      # postgres, searxng, backend, frontend, db-backup (+ open-webui, profil chat)
+├── db-backup/sauvegarde.sh # sauvegarde quotidienne : dump vérifié, purge après succès seulement
 ├── PROJECT_STATE.md        # État fonctionnel, sécurité, historique
 ├── PROJECT_STRUCTURE.md    # Ce fichier
 ├── README.md               # Présentation, usage quotidien, installation
@@ -27,7 +28,7 @@ backend/
 ├── requirements.txt           # dépendances runtime
 ├── requirements-dev.txt       # + pytest, pytest-asyncio, httpx, pytest-cov
 ├── pytest.ini                 # asyncio_mode=auto
-├── alembic/versions/          # 19 migrations (dernière : add_project_priority)
+├── alembic/versions/          # 22 migrations (dernière : add_daily_report_fallback)
 ├── app/
 │   ├── main.py                # FastAPI, CORS (settings), handlers d'erreurs, scheduler
 │   ├── core/
@@ -53,7 +54,8 @@ backend/
 │   ├── schemas/               # Pydantic (dont project_analysis, veille_result)
 │   ├── prompts/ideation_prompts.py
 │   └── services/
-│       ├── model_registry.py        # resolve_model() + think_kwargs() — TOUT appel LLM passe par là ; cloud refusé
+│       ├── model_registry.py        # resolve_model(), think_kwargs(), llm_limits() (num_ctx / num_predict
+│       │                            # d'après /api/show, pas le nom), log_llm_call() — TOUT appel LLM passe par là ; cloud refusé
 │       ├── project_folders.py       # dossier de projets du Mac : scan, sync fiche ↔ outil, export des fichiers
 │       ├── project_markdown.py      # format de la fiche .md (lire / écrire, inverses exacts)
 │       ├── project_state.py         # ACTIVE_STATUSES, reprise des projets en pause
@@ -91,7 +93,7 @@ Frontend → POST /tasks (READY) → scheduler (2 min) ou « Générer maintenan
 ```
 
 ### Résolution des modèles
-`model_registry.resolve_model(préféré)` : modèle préféré s'il est installé, sinon `OLLAMA_MODEL_CODE`, sinon premier modèle local (hors embeddings/cloud), avec avertissement. `think_kwargs(model)` ajoute `think=False` uniquement si le modèle expose la capacité « thinking » (API `/show`).
+`model_registry.resolve_model(préféré)` : modèle préféré s'il est installé, sinon `OLLAMA_MODEL_CODE`, sinon premier modèle local (hors embeddings/cloud), avec avertissement. `think_kwargs(model)` ajoute `think=False` uniquement si le modèle expose la capacité « thinking » (API `/show`). `llm_limits(model, prompt_tokens, sortie)` : `num_ctx` = prompt + réponse + marge, par paliers, plafonné par `OLLAMA_NUM_CTX_MAX` et le `context_length` annoncé ; aucun module ne fixe plus ses limites d'après le nom du modèle.
 
 ## 🖥 Frontend (React + Vite)
 

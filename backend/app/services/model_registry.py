@@ -185,3 +185,118 @@ def think_kwargs(model: str) -> Dict[str, Any]:
     """Kwargs à passer à client.chat() : think=False seulement si le modèle le supporte
     (les modèles sans thinking rejettent le paramètre)."""
     return {"think": False} if supports_thinking(model) else {}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Limites d'un appel : contexte (num_ctx) et longueur de réponse (num_predict)
+#
+# Avant (déc. 2026) : chaque module fixait ses limites d'après le NOM du modèle
+# (« qwen3 » → 32 768 / 16 384, tous les autres → 16 384 / 4 096). Un modèle
+# plus récent (qwen4, inkling…) recevait les limites basses : le code sortait
+# coupé vers 250 lignes, le briefing JSON coupé à 800 tokens. Ici, tout se
+# décide d'après ce qu'Ollama annonce du modèle et ce dont l'appel a besoin.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_ctx_cache: Dict[str, Optional[int]] = {}
+
+CTX_MIN = 8192
+MARGE_TOKENS = 1024        # gabarit de chat, jetons spéciaux, erreur d'estimation
+TOKENS_PAR_IMAGE = 1536    # ordre de grandeur pour une image envoyée à un modèle vision
+CARACTERES_PAR_TOKEN = 3   # prudent : ~3,5-4 pour du français, ~2,5-3 pour du code
+
+
+def context_length(model: str) -> Optional[int]:
+    """Contexte maximal annoncé par Ollama (`<archi>.context_length` dans /show)."""
+    if model in _ctx_cache:
+        return _ctx_cache[model]
+    try:
+        info = _client().show(model)
+        model_info = _field(info, "modelinfo", "model_info") or {}
+        if not isinstance(model_info, dict):
+            model_info = dict(model_info)
+        longueur = next(
+            (int(v) for k, v in model_info.items() if str(k).endswith(".context_length") and v),
+            None,
+        )
+        _ctx_cache[model] = longueur
+        return longueur
+    except Exception as e:
+        logger.debug(f"show({model}) failed: {e}")
+        return None
+
+
+def estimer_tokens(texte_ou_caracteres: Any) -> int:
+    """Estimation prudente (on surestime) du nombre de tokens d'un texte."""
+    n = texte_ou_caracteres if isinstance(texte_ou_caracteres, int) else len(texte_ou_caracteres or "")
+    return n // CARACTERES_PAR_TOKEN + 1
+
+
+def _palier(besoin: int) -> int:
+    """Arrondit au palier supérieur (8k, 16k, 32k, 64k…).
+
+    Ollama recharge le modèle quand num_ctx change : des paliers fixes évitent
+    un rechargement à chaque appel dont le prompt diffère de quelques lignes.
+    """
+    palier = CTX_MIN
+    while palier < besoin:
+        palier *= 2
+    return palier
+
+
+def llm_limits(
+    model: str,
+    prompt_tokens: int,
+    sortie: int,
+    plafond: Optional[int] = None,
+) -> Dict[str, int]:
+    """`num_ctx` et `num_predict` pour un appel.
+
+    - `prompt_tokens` : estimation de tout ce qu'on envoie (`estimer_tokens`) ;
+    - `sortie` : longueur de réponse souhaitée.
+
+    Le contexte couvre prompt + réponse + marge, arrondi au palier, sans dépasser
+    ni le plafond (`OLLAMA_NUM_CTX_MAX`) ni ce que le modèle annonce. Si le prompt
+    laisse moins de place que souhaité, la réponse est réduite d'autant (l'appelant
+    peut reprendre une sortie coupée) plutôt que de laisser Ollama tronquer le
+    début du prompt sans le dire.
+    """
+    plafond = plafond or settings.OLLAMA_NUM_CTX_MAX
+    maximum_modele = context_length(model)
+    if maximum_modele:
+        plafond = min(plafond, maximum_modele)
+    plafond = max(plafond, CTX_MIN)
+
+    num_ctx = min(_palier(prompt_tokens + sortie + MARGE_TOKENS), plafond)
+    place = num_ctx - prompt_tokens - MARGE_TOKENS
+    # Jamais plus que demandé ; au moins 1 024 si le prompt remplit presque tout
+    num_predict = min(sortie, max(place, 1024))
+    if place < sortie:
+        logger.warning(
+            f"🧮 {model} : prompt ≈{prompt_tokens} tokens, contexte plafonné à {num_ctx} → "
+            f"réponse limitée à {num_predict} tokens au lieu de {sortie}"
+        )
+    return {"num_ctx": num_ctx, "num_predict": num_predict}
+
+
+def messages_tokens(messages: List[Dict[str, Any]]) -> int:
+    """Estimation des tokens d'une liste de messages de chat (images comprises)."""
+    total = 0
+    for m in messages:
+        total += estimer_tokens(str(m.get("content") or ""))
+        total += TOKENS_PAR_IMAGE * len(m.get("images") or [])
+    return total
+
+
+def log_llm_call(contexte: str, model: str, options: Dict[str, Any], final: Any) -> Optional[str]:
+    """Une ligne par appel : de quoi comparer avec `ollama ps` et repérer une coupure.
+
+    `final` est la réponse (ou le dernier morceau du streaming). Renvoie le
+    `done_reason` (« stop », « length »…).
+    """
+    done_reason = _field(final, "done_reason")
+    logger.info(
+        f"🧮 LLM {contexte} | modèle={model} num_ctx={options.get('num_ctx')} "
+        f"num_predict={options.get('num_predict')} prompt={_field(final, 'prompt_eval_count')} "
+        f"sortie={_field(final, 'eval_count')} done_reason={done_reason}"
+    )
+    return done_reason

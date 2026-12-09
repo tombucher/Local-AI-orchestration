@@ -185,6 +185,12 @@ export const Dashboard = () => {
                 )}
               </p>
               <p className="standfirst max-w-3xl">{dailyReport.summary}</p>
+              {dailyReport.fallback_reason && (
+                <p className="mt-2 text-xs text-warning max-w-3xl">
+                  Briefing de secours : {dailyReport.fallback_reason}. Ce texte est générique, il ne
+                  vient pas de l'analyse de tes projets.
+                </p>
+              )}
 
               {dailyReport.top_priorities.length > 0 && (
                 <ol className="mt-5 space-y-2 max-w-2xl">

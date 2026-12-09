@@ -6,11 +6,28 @@ Différence avec OllamaClient:
 - OllamaService: Générique pour tout type de chat/dialogue
 """
 import logging
-from app.services.model_registry import resolve_model, think_kwargs
+from app.services.model_registry import (
+    resolve_model, think_kwargs, llm_limits, messages_tokens, estimer_tokens, log_llm_call,
+)
 from typing import List, Dict, Any, AsyncGenerator, Optional
 import ollama
 
 logger = logging.getLogger(__name__)
+
+SORTIE_IDEATION = 4096
+
+
+def _options(model: str, prompt_tokens: int, options: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Options d'un appel d'idéation : contexte d'après la conversation et le modèle.
+
+    L'ancien `num_ctx` fixe à 4 096 tronquait le début d'une longue discussion
+    d'idéation (Ollama garde la fin et jette le reste sans prévenir). Le
+    `num_predict` éventuel de l'appelant est la longueur de réponse souhaitée.
+    """
+    options = dict(options or {})
+    sortie = options.pop("num_predict", SORTIE_IDEATION)
+    options.pop("num_ctx", None)
+    return {"temperature": 0.7, **options, **llm_limits(model, prompt_tokens, sortie)}
 
 
 class OllamaService:
@@ -62,17 +79,6 @@ class OllamaService:
                 ...
             }
         """
-        default_options = {
-            "temperature": 0.7,
-            "num_ctx": 4096,
-            "top_p": 0.9,
-            "top_k": 40,
-            "repeat_penalty": 1.1,
-        }
-
-        # Merge options with defaults
-        final_options = {**default_options, **(options or {})}
-
         try:
             logger.info(f"Sending chat request to {model} ({len(messages)} messages, tools={bool(tools)})")
 
@@ -81,10 +87,10 @@ class OllamaService:
                 "model": model,
                 "messages": messages,
                 "stream": False,
-                "options": final_options
             }
             # Désactive le thinking natif (qwen3.x) pour une réponse directe
             chat_args["model"] = resolve_model(model, "idéation")
+            chat_args["options"] = _options(chat_args["model"], messages_tokens(messages), options)
             chat_args.update(think_kwargs(chat_args["model"]))
 
             # Ajouter les tools si fournis
@@ -93,6 +99,7 @@ class OllamaService:
                 logger.info(f"Using {len(tools)} tool(s) for function calling")
 
             response = self.client.chat(**chat_args)
+            log_llm_call("idéation", chat_args["model"], chat_args["options"], response)
 
             logger.info(
                 f"Received response from {model} "
@@ -135,16 +142,6 @@ class OllamaService:
             }
             Le dernier chunk aura "done": true
         """
-        default_options = {
-            "temperature": 0.7,
-            "num_ctx": 4096,
-            "top_p": 0.9,
-            "top_k": 40,
-            "repeat_penalty": 1.1,
-        }
-
-        final_options = {**default_options, **(options or {})}
-
         try:
             logger.info(f"Starting streaming chat with {model} ({len(messages)} messages, tools={bool(tools)})")
 
@@ -153,9 +150,9 @@ class OllamaService:
                 "model": model,
                 "messages": messages,
                 "stream": True,
-                "options": final_options
             }
             chat_args["model"] = resolve_model(model, "idéation")
+            chat_args["options"] = _options(chat_args["model"], messages_tokens(messages), options)
             chat_args.update(think_kwargs(chat_args["model"]))
 
             # Ajouter les tools si fournis
@@ -172,6 +169,7 @@ class OllamaService:
 
                 # Log quand c'est terminé
                 if chunk.get("done", False):
+                    log_llm_call("idéation (flux)", chat_args["model"], chat_args["options"], chunk)
                     logger.info(
                         f"Streaming complete for {model}: "
                         f"{chunk_count} chunks, "
@@ -203,13 +201,8 @@ class OllamaService:
         Returns:
             Réponse complète d'Ollama
         """
-        default_options = {
-            "temperature": 0.7,
-            "num_ctx": 4096,
-        }
-
-        final_options = {**default_options, **(options or {})}
-
+        model = resolve_model(model, "génération")
+        final_options = _options(model, estimer_tokens(system or "") + estimer_tokens(prompt), options)
         try:
             logger.info(f"Generating with {model} (prompt: {len(prompt)} chars)")
 
@@ -221,7 +214,7 @@ class OllamaService:
                 options=final_options
             )
 
-            logger.info(f"Generation complete ({response.get('eval_count', 0)} tokens)")
+            log_llm_call("génération simple", model, final_options, response)
             return response
 
         except Exception as e:

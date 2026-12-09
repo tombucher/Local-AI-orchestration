@@ -68,6 +68,7 @@ async def build_and_store_report(db: AsyncSession, user_id: int, replace: bool =
         projects_analysis=[p.dict() for p in report.projects],
         top_priorities=report.top_priorities,
         recommendations=report.recommendations,
+        fallback_reason=report.fallback_reason,
     )
     db.add(report_db)
     await db.commit()

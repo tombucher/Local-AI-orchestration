@@ -11,7 +11,9 @@ import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 import ollama
-from app.services.model_registry import resolve_model, think_kwargs
+from app.services.model_registry import (
+    resolve_model, think_kwargs, llm_limits, estimer_tokens, log_llm_call,
+)
 from app.services.modules.prompt_generator import PromptGeneratorModule, PromptTone
 
 logger = logging.getLogger(__name__)
@@ -48,30 +50,34 @@ class DocumentGeneratorModule:
     ) -> str:
         """Génère du texte avec le LLM"""
         model = resolve_model(model, "document")
+        systeme = system or 'Tu es un rédacteur professionnel expert en documents institutionnels et techniques.'
+        # Contexte d'après le prompt réel (le contexte amont — veille, recherche,
+        # cahier des charges — dépasse vite un plafond fixe) et le modèle
+        options = {
+            'temperature': 0.7,
+            **llm_limits(model, estimer_tokens(systeme) + estimer_tokens(prompt), max_tokens),
+        }
         try:
             response = self.client.chat(
                 model=model,
                 messages=[
                     {
                         'role': 'system',
-                        'content': system or 'Tu es un rédacteur professionnel expert en documents institutionnels et techniques.'
+                        'content': systeme
                     },
                     {
                         'role': 'user',
                         'content': prompt
                     }
                 ],
-                options={
-                    'temperature': 0.7,
-                    'num_predict': max_tokens,
-                    # Le contexte amont (veille, recherche) dépasse vite les 4096 par défaut
-                    'num_ctx': 16384,
-                },
+                options=options,
                 # Désactive le mode thinking (qwen3.x) — sinon la réponse
                 # part dans le champ thinking et le document sort vide
                 **think_kwargs(model),
             )
 
+            if log_llm_call("document", model, options, response) == "length":
+                logger.warning(f"✂️ Document coupé à {options['num_predict']} tokens ({model})")
             content = response['message'].get('content') or ''
             if not content.strip():
                 thinking = response['message'].get('thinking') or ''

@@ -14,6 +14,8 @@ interface ValidationModalProps {
   loading?: boolean;
   /** Fichiers d'une page (HTML, CSS, JS) : l'ajustement peut viser l'un d'eux */
   fichiers?: string[];
+  /** Erreurs relevées par l'aperçu : jointes automatiquement à l'ajustement */
+  erreurs?: string[];
 }
 
 const modalConfig = {
@@ -54,13 +56,16 @@ export const ValidationModal = ({
   taskTitle,
   loading = false,
   fichiers = [],
+  erreurs = [],
 }: ValidationModalProps) => {
   const [notes, setNotes] = useState('');
   const [fichier, setFichier] = useState('');
   const choixFichier = type === 'adjust' && fichiers.length > 1;
   const config = modalConfig[type];
   const Icon = config.icon;
-  const notesRequired = type !== 'validate';
+  const erreursJointes = type === 'adjust' ? erreurs : [];
+  // Les erreurs de l'aperçu suffisent à dire quoi corriger
+  const notesRequired = type !== 'validate' && erreursJointes.length === 0;
 
   if (!isOpen) return null;
 
@@ -116,9 +121,18 @@ export const ValidationModal = ({
               </div>
             )}
 
+            {erreursJointes.length > 0 && (
+              <div className="border border-danger/30 bg-danger/5 p-3 text-xs text-danger space-y-1">
+                <p className="font-medium">
+                  {erreursJointes.length} erreur(s) relevée(s) par l'aperçu, jointes à ta demande :
+                </p>
+                {erreursJointes.slice(0, 5).map((m, i) => <p key={i} className="font-mono break-words">{m}</p>)}
+              </div>
+            )}
+
             <div>
               <label className="block text-sm font-medium text-ink-soft mb-2">
-                {config.notesLabel}
+                {erreursJointes.length > 0 ? 'Feedback pour ajustement (facultatif)' : config.notesLabel}
                 {notesRequired && <span className="text-danger ml-1">*</span>}
               </label>
               <textarea
