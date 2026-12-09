@@ -28,3 +28,6 @@ backups/
 
 # Fichier de travail personnel (suivi des bugs en cours)
 bug-report.csv
+
+# Brief de travail personnel (détails privés) : jamais dans le dépôt public
+BRIEF-ASSISTANT.md
