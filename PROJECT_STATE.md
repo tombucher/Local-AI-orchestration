@@ -27,6 +27,7 @@ Revu avec Tom avant de coder : l'assistant commence par un café de 5 à 10 minu
 - Elles vivent dans un projet « Le café », créé à la première activation. Sa description sert de contexte au tri par pertinence. La marque est rangée dans `ideation_context`, parce que le formulaire du projet réécrit `features`. Ce projet n'a jamais de résumé.
 - **La revue du matin** (`GET /cafe`) : seulement les veilles du jour, 8 trouvailles au plus de la dernière semaine (les écartées exclues). **1 à 3 idées** (`GET /cafe/idees`, modèle rapide, schéma JSON) : un id de projet inventé est retiré. Écrites une fois par jour dans `cafe_du_jour`, refaites seulement si les trouvailles changent.
 - Page **Assistant** (`/assistant`, barre latérale) : le café en premier.
+- **Modifier une veille du café** : le même formulaire que pour la créer, prérempli (nom, portée, mots-clés, description, jour), avec les mêmes règles (`PATCH /cafe/veilles/{id}`). Une veille type garde sa marque d'origine même renommée : son bouton ne la recrée pas (`cafe.modele_de`).
 - Tests : test_cafe.py (402 tests).
 
 ## 🗓 9 décembre 2026 — lot 1 : des résumés fiables et des fiches complétées

@@ -170,10 +170,7 @@ async def creer_veille(db: AsyncSession, user_id: int, nom: str, portee: VeilleS
                        modele: Optional[str] = None) -> VeilleTopic:
     """Une veille du café, dont le premier passage est lancé tout de suite pour
     voir ce qu'elle ramène ; ensuite, une fois par semaine la veille de son jour."""
-    nom = (nom or "").strip()[:255]
-    mots_cles = [m.strip() for m in mots_cles if m and m.strip()][:12]
-    if not nom or not mots_cles:
-        raise ValueError("une veille a besoin d'un nom et d'au moins un mot-clé")
+    nom, mots_cles = _nom_et_mots_cles(nom, mots_cles)
     projet = await projet_du_cafe(db, user_id)
     veille = VeilleTopic(
         project_id=projet.id, name=nom, scope=portee, description=(description or "")[:500] or None,
@@ -186,13 +183,42 @@ async def creer_veille(db: AsyncSession, user_id: int, nom: str, portee: VeilleS
     return veille
 
 
+def _nom_et_mots_cles(nom: str, mots_cles: List[str]):
+    nom = (nom or "").strip()[:255]
+    mots_cles = [m.strip() for m in mots_cles if m and m.strip()][:12]
+    if not nom or not mots_cles:
+        raise ValueError("une veille a besoin d'un nom et d'au moins un mot-clé")
+    return nom, mots_cles
+
+
+def modele_de(veille: VeilleTopic) -> Optional[str]:
+    """La veille type d'origine : marquée à la création, sinon reconnue à son
+    nom. La marque survit à un renommage (sinon le bouton la recréerait)."""
+    for entree in veille.refinement_history or []:
+        if isinstance(entree, dict) and entree.get("modele_du_cafe") in MODELES:
+            return entree["modele_du_cafe"]
+    return next((cle for cle, m in MODELES.items() if m["nom"] == veille.name), None)
+
+
+def modifier_veille(veille: VeilleTopic, nom: Optional[str] = None, portee: Optional[VeilleScope] = None,
+                    mots_cles: Optional[List[str]] = None, description: Optional[str] = None) -> None:
+    """Nom, portée, mots-clés, description : mêmes règles qu'à la création."""
+    if nom is not None or mots_cles is not None:
+        veille.name, veille.keywords = _nom_et_mots_cles(
+            veille.name if nom is None else nom, veille.keywords or [] if mots_cles is None else mots_cles)
+    if portee is not None:
+        veille.scope = portee
+    if description is not None:
+        veille.description = description.strip()[:500] or None
+
+
 async def activer_modele(db: AsyncSession, user_id: int, cle: str) -> VeilleTopic:
     """Le bouton d'une veille type ; la réactive si elle existe déjà."""
     if cle not in MODELES:
         raise KeyError(cle)
     modele = MODELES[cle]
     for veille in await veilles_du_cafe(db, user_id):
-        if veille.name == modele["nom"]:
+        if modele_de(veille) == cle:
             # Déjà active : un second clic ne doit pas repousser son passage
             if not veille.enabled or veille.cafe_jour is None:
                 veille.enabled = True

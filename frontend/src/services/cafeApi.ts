@@ -10,9 +10,12 @@ export const cafeApi = {
   activerModele: async (cle: string): Promise<VeilleCafe> =>
     (await api.post<VeilleCafe>(`/cafe/modeles/${cle}`)).data,
 
-  creer: async (v: { nom: string; portee: Portee; mots_cles: string; jour: number }): Promise<VeilleCafe> =>
+  creer: async (v: { nom: string; portee: Portee; mots_cles: string; jour: number; description?: string }): Promise<VeilleCafe> =>
     (await api.post<VeilleCafe>('/cafe/veilles', v)).data,
 
-  changer: async (id: number, changement: { jour?: number; actif?: boolean }): Promise<VeilleCafe> =>
+  /** Jour, marche/arrêt, ou tout le reste : nom, portée, mots-clés, description */
+  changer: async (id: number, changement: {
+    jour?: number; actif?: boolean; nom?: string; portee?: Portee; mots_cles?: string; description?: string;
+  }): Promise<VeilleCafe> =>
     (await api.patch<VeilleCafe>(`/cafe/veilles/${id}`, changement)).data,
 };

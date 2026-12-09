@@ -7,6 +7,7 @@ export interface VeilleCafe {
   jour: number | null;
   actif: boolean;
   mots_cles: string[];
+  description: string | null;
   prochain_passage: string | null;
   en_preparation: boolean;
 }

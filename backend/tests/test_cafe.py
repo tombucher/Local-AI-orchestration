@@ -105,6 +105,34 @@ async def test_creer_une_veille_du_cafe_et_changer_son_jour(client, auth_headers
 
 
 @pytest.mark.asyncio
+async def test_modifier_une_veille_du_cafe(client, auth_headers, db_session):
+    veille = (await client.post("/api/v1/cafe/modeles/ecologie", headers=auth_headers)).json()
+    assert veille["description"].startswith("Actualité de l'écologie")
+    r = await client.patch(f"/api/v1/cafe/veilles/{veille['id']}", headers=auth_headers, json={
+        "nom": "Écologie et numérique", "portee": "culturelle",
+        "mots_cles": "low-tech, sobriété\nfestival écologie", "description": "  Pour les ateliers.  ",
+    })
+    assert r.status_code == 200
+    modifiee = r.json()
+    assert modifiee["nom"] == "Écologie et numérique" and modifiee["portee"] == "culturelle"
+    assert modifiee["mots_cles"] == ["low-tech", "sobriété", "festival écologie"]
+    assert modifiee["description"] == "Pour les ateliers." and modifiee["jour"] == 1
+
+    # renommée, elle reste la veille type : le bouton ne la recrée pas
+    r = await client.get("/api/v1/cafe", headers=auth_headers)
+    assert {m["cle"]: m["actif"] for m in r.json()["modeles"]}["ecologie"] is True
+    assert (await client.post("/api/v1/cafe/modeles/ecologie", headers=auth_headers)).json()["id"] == veille["id"]
+
+    # mêmes règles qu'à la création
+    for invalide in ({"nom": "  "}, {"mots_cles": " , "}, {"portee": "inconnue"}):
+        r = await client.patch(f"/api/v1/cafe/veilles/{veille['id']}", headers=auth_headers, json=invalide)
+        assert r.status_code == 422, invalide
+    topic = await db_session.get(VeilleTopic, veille["id"])
+    await db_session.refresh(topic)
+    assert topic.name == "Écologie et numérique" and topic.keywords == ["low-tech", "sobriété", "festival écologie"]
+
+
+@pytest.mark.asyncio
 async def test_la_veille_d_un_autre_compte_est_introuvable(client, auth_headers):
     identifiants = {"email": "autre-cafe@example.com", "password": "Autre-cafe-123"}
     await client.post("/api/v1/auth/register", json={**identifiants, "full_name": "Autre"})

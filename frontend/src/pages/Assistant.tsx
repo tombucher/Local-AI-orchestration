@@ -40,26 +40,64 @@ const ChoixJour = ({ jour, onChange, label }: { jour: number; onChange: (j: numb
   </select>
 );
 
-const NouvelleVeille = ({ onCreee }: { onCreee: () => void }) => {
-  const [ouvert, setOuvert] = useState(false);
-  const [nom, setNom] = useState('');
-  const [portee, setPortee] = useState<Portee>('actualites');
-  const [motsCles, setMotsCles] = useState('');
-  const [jour, setJour] = useState(3);
-  const [attente, setAttente] = useState(false);
+type ChampsVeille = { nom: string; portee: Portee; mots_cles: string; jour: number; description: string };
 
-  const creer = async (e: FormEvent) => {
+const champVeille = 'w-full px-3 py-2 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none';
+
+/** Le même formulaire pour créer une veille du café et pour la modifier */
+const FormulaireVeille = ({ initial, libelle, enCours, onValider, onAnnuler }: {
+  initial: ChampsVeille; libelle: string; enCours: string;
+  onValider: (v: ChampsVeille) => Promise<boolean>; onAnnuler: () => void;
+}) => {
+  const [v, setV] = useState<ChampsVeille>(initial);
+  const [attente, setAttente] = useState(false);
+  const maj = (c: Partial<ChampsVeille>) => setV((x) => ({ ...x, ...c }));
+
+  const valider = async (e: FormEvent) => {
     e.preventDefault();
     setAttente(true);
+    const ok = await onValider(v);
+    setAttente(false);
+    if (ok) onAnnuler();
+  };
+
+  return (
+    <form onSubmit={valider} className="mt-2 mb-2 border border-ink-line p-4 space-y-3">
+      <input aria-label="Nom de la veille" value={v.nom} onChange={(e) => maj({ nom: e.target.value })} required
+             placeholder="Nom (ex. Résidences d'artistes)" className={champVeille} />
+      <textarea aria-label="Mots-clés" value={v.mots_cles} onChange={(e) => maj({ mots_cles: e.target.value })} required rows={2}
+                placeholder="Mots-clés, séparés par des virgules" className={champVeille} />
+      <textarea aria-label="Description" value={v.description} onChange={(e) => maj({ description: e.target.value })} rows={2}
+                maxLength={500} placeholder="Ce que tu cherches, en une ou deux phrases (facultatif : aide à trier ce qui est pertinent)"
+                className={champVeille} />
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <select aria-label="Portée de la veille" value={v.portee} onChange={(e) => maj({ portee: e.target.value as Portee })}
+                className="px-2 py-1 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none">
+          {PORTEES.map((p) => <option key={p.valeur} value={p.valeur}>{p.libelle}</option>)}
+        </select>
+        <span className="text-ink-soft">servie</span>
+        <ChoixJour jour={v.jour} onChange={(jour) => maj({ jour })} label="Jour de la veille" />
+        <span className="flex-1" />
+        <button type="button" onClick={onAnnuler} className="text-ink-soft hover:text-ink">Annuler</button>
+        <button type="submit" disabled={attente} className="px-3 py-1.5 bg-ink text-paper hover:bg-accent disabled:opacity-50">
+          {attente ? enCours : libelle}
+        </button>
+      </div>
+    </form>
+  );
+};
+
+const NouvelleVeille = ({ onCreee }: { onCreee: () => void }) => {
+  const [ouvert, setOuvert] = useState(false);
+
+  const creer = async (v: ChampsVeille) => {
     try {
-      await cafeApi.creer({ nom, portee, mots_cles: motsCles, jour });
+      await cafeApi.creer({ ...v, description: v.description.trim() || undefined });
       toast.success('Veille créée : un premier passage est lancé');
-      setNom(''); setMotsCles(''); setOuvert(false);
       onCreee();
+      return true;
     } catch {
-      // l'intercepteur affiche déjà l'erreur
-    } finally {
-      setAttente(false);
+      return false; // l'intercepteur affiche déjà l'erreur
     }
   };
 
@@ -71,43 +109,40 @@ const NouvelleVeille = ({ onCreee }: { onCreee: () => void }) => {
     );
   }
   return (
-    <form onSubmit={creer} className="mt-4 border border-ink-line p-4 space-y-3">
-      <input value={nom} onChange={(e) => setNom(e.target.value)} required placeholder="Nom (ex. Résidences d'artistes)"
-             className="w-full px-3 py-2 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none" />
-      <textarea value={motsCles} onChange={(e) => setMotsCles(e.target.value)} required rows={2}
-                placeholder="Mots-clés, séparés par des virgules"
-                className="w-full px-3 py-2 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none" />
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <select aria-label="Portée de la veille" value={portee} onChange={(e) => setPortee(e.target.value as Portee)}
-                className="px-2 py-1 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none">
-          {PORTEES.map((p) => <option key={p.valeur} value={p.valeur}>{p.libelle}</option>)}
-        </select>
-        <span className="text-ink-soft">servie</span>
-        <ChoixJour jour={jour} onChange={setJour} label="Jour de la nouvelle veille" />
-        <span className="flex-1" />
-        <button type="button" onClick={() => setOuvert(false)} className="text-ink-soft hover:text-ink">Annuler</button>
-        <button type="submit" disabled={attente} className="px-3 py-1.5 bg-ink text-paper hover:bg-accent disabled:opacity-50">
-          {attente ? 'Création…' : 'Créer'}
-        </button>
-      </div>
-    </form>
+    <FormulaireVeille initial={{ nom: '', portee: 'actualites', mots_cles: '', jour: 3, description: '' }}
+                      libelle="Créer" enCours="Création…" onValider={creer} onAnnuler={() => setOuvert(false)} />
   );
 };
 
 const LigneVeille = ({ veille, onChange }: { veille: VeilleCafe; onChange: () => void }) => {
-  const changer = async (c: { jour?: number; actif?: boolean }) => {
+  const [edition, setEdition] = useState(false);
+  const changer = async (c: Parameters<typeof cafeApi.changer>[1]) => {
     try {
       await cafeApi.changer(veille.id, c);
       onChange();
+      return true;
     } catch {
-      // idem
+      return false; // idem
     }
   };
+  if (edition) {
+    return (
+      <li>
+        <FormulaireVeille
+          initial={{ nom: veille.nom, portee: veille.portee as Portee, mots_cles: veille.mots_cles.join(', '),
+                     jour: veille.jour ?? 0, description: veille.description ?? '' }}
+          libelle="Enregistrer" enCours="Enregistrement…"
+          onValider={(v) => changer(v)} onAnnuler={() => setEdition(false)}
+        />
+      </li>
+    );
+  }
   return (
     <li className={`flex flex-wrap items-center gap-3 py-2 ${veille.actif ? '' : 'opacity-60'}`}>
       <span className="text-ink min-w-0 flex-1">{veille.nom}</span>
       {veille.actif && <span className="text-xs text-ink-faint">{veille.en_preparation ? 'en préparation…' : passage(veille.prochain_passage)}</span>}
       <ChoixJour jour={veille.jour ?? 0} onChange={(jour) => changer({ jour })} label={`Jour de ${veille.nom}`} />
+      <button onClick={() => setEdition(true)} className="text-xs text-ink-soft hover:text-accent">Modifier</button>
       <button onClick={() => changer({ actif: !veille.actif })} className="text-xs text-ink-soft hover:text-accent w-16 text-right">
         {veille.actif ? 'Arrêter' : 'Reprendre'}
       </button>

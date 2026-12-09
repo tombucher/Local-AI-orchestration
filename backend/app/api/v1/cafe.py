@@ -36,6 +36,7 @@ class VeilleCafe(BaseModel):
     jour: Optional[int]
     actif: bool
     mots_cles: List[str]
+    description: Optional[str]
     prochain_passage: Optional[datetime]
     en_preparation: bool
 
@@ -78,17 +79,33 @@ class NouvelleVeille(BaseModel):
     portee: str = "actualites"
     mots_cles: str = Field(min_length=1, max_length=1000, description="Séparés par des virgules ou des retours à la ligne")
     jour: int = Field(ge=0, le=6)
+    description: Optional[str] = Field(default=None, max_length=500)
 
 
 class ChangementVeille(BaseModel):
     jour: Optional[int] = Field(default=None, ge=0, le=6)
     actif: Optional[bool] = None
+    nom: Optional[str] = Field(default=None, max_length=255)
+    portee: Optional[str] = None
+    mots_cles: Optional[str] = Field(default=None, max_length=1000)
+    description: Optional[str] = Field(default=None, max_length=500)
+
+
+def _portee(libelle: str) -> VeilleScope:
+    portee = PORTEES.get(libelle)
+    if portee is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Portée inconnue")
+    return portee
+
+
+def _mots_cles(texte: str) -> List[str]:
+    return [m for m in re.split(r"[,\n;]", texte) if m.strip()]
 
 
 def _veille(v: VeilleTopic, preparees: List[int]) -> VeilleCafe:
     return VeilleCafe(
         id=v.id, nom=v.name, portee=LIBELLES.get(v.scope, v.scope.value), jour=v.cafe_jour,
-        actif=v.enabled, mots_cles=list(v.keywords or []),
+        actif=v.enabled, mots_cles=list(v.keywords or []), description=v.description,
         prochain_passage=v.next_scan if v.enabled else None, en_preparation=v.id in preparees,
     )
 
@@ -114,7 +131,7 @@ async def lire(current_user: User = Depends(get_current_user), db: AsyncSession 
     du_jour = cafe.du_jour(veilles, aujourd_hui)
     noms = {v.id: v.name for v in veilles}
     resultats = await cafe.trouvailles(db, du_jour)
-    actifs = {v.name for v in veilles if v.enabled}
+    actifs = {cafe.modele_de(v) for v in veilles if v.enabled}
     return Cafe(
         jour=aujourd_hui.weekday(), date=_date_lisible(aujourd_hui),
         veilles_du_jour=[_veille(v, preparees) for v in du_jour],
@@ -124,7 +141,7 @@ async def lire(current_user: User = Depends(get_current_user), db: AsyncSession 
         ) for r in resultats],
         veilles=[_veille(v, preparees) for v in veilles],
         modeles=[ModeleCafe(cle=cle, nom=m["nom"], jour=m["jour"], description=m["description"],
-                            actif=m["nom"] in actifs) for cle, m in cafe.MODELES.items()],
+                            actif=cle in actifs) for cle, m in cafe.MODELES.items()],
     )
 
 
@@ -154,12 +171,10 @@ async def activer_modele(cle: str, current_user: User = Depends(get_current_user
 @router.post("/veilles", response_model=VeilleCafe, status_code=status.HTTP_201_CREATED)
 async def creer(entree: NouvelleVeille, current_user: User = Depends(get_current_user),
                 db: AsyncSession = Depends(get_db)):
-    portee = PORTEES.get(entree.portee)
-    if portee is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Portée inconnue")
-    mots_cles = [m for m in re.split(r"[,\n;]", entree.mots_cles) if m.strip()]
+    portee = _portee(entree.portee)
     try:
-        veille = await cafe.creer_veille(db, current_user.id, entree.nom, portee, mots_cles, entree.jour)
+        veille = await cafe.creer_veille(db, current_user.id, entree.nom, portee, _mots_cles(entree.mots_cles),
+                                         entree.jour, description=entree.description)
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
     await db.commit()
@@ -172,6 +187,14 @@ async def changer(veille_id: int, entree: ChangementVeille, current_user: User =
     veille = next((v for v in await cafe.veilles_du_cafe(db, current_user.id) if v.id == veille_id), None)
     if veille is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Veille du café introuvable")
+    try:
+        cafe.modifier_veille(
+            veille, nom=entree.nom, portee=_portee(entree.portee) if entree.portee is not None else None,
+            mots_cles=_mots_cles(entree.mots_cles) if entree.mots_cles is not None else None,
+            description=entree.description,
+        )
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
     if entree.jour is not None:
         cafe.changer_jour(veille, entree.jour)
     if entree.actif is not None:
