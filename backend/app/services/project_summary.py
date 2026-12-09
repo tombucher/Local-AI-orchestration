@@ -184,8 +184,12 @@ async def sources_du_projet(db: AsyncSession, project: Project) -> str:
     return "\n".join(parties)
 
 
+# À augmenter quand la consigne ou le schéma change : tous les résumés sont refaits
+VERSION_CONSIGNE = 2
+
+
 def empreinte(sources: str) -> str:
-    return hashlib.sha256(sources.encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"v{VERSION_CONSIGNE}\n{sources}".encode("utf-8")).hexdigest()
 
 
 # ------------------------------------------------------------------- modèle --

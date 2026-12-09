@@ -18,7 +18,8 @@ Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama nati
 - **Questions et fiches** : `reponse_vers_projet.py` étendu à une question posée sur un projet sans tâche. `POST /resumes/{id}/precision/proposer` renvoie la description réécrite par le modèle rapide SANS rien écrire ; `…/appliquer` écrit le texte accepté (retouchable) dans la description, l'historique et la fiche `.md`, puis relance le résumé (la question suivante arrive).
 - **Page « Résumés »** (barre latérale, `/resumes`) : une carte par projet, l'aperçu de la modification montre en barré ce qui disparaît, en surligné la nouvelle version. Le dashboard ne change pas.
 - Le carnet du projet distinguait mal : toutes les tâches non annulées étaient des « Chantiers en cours » ; les terminées sont maintenant « Chantiers terminés » (le résumé du projet 209 croyait qu'il restait neuf chantiers).
-- Limite connue : le modèle pose parfois encore deux questions en une (contre-exemple ajouté à la consigne).
+- `VERSION_CONSIGNE` entre dans l'empreinte : changer la consigne ou le schéma fait refaire tous les résumés au passage suivant.
+- Limite connue : le modèle pose parfois encore deux questions en une (3 sur 21 après le contre-exemple ajouté à la consigne, contre 8 avant).
 - Tests : test_resumes.py (393 tests).
 
 ## 🗓 9 décembre 2026 — lot 0 du brief « assistant du matin » : réparer avant d'ajouter

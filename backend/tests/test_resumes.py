@@ -126,6 +126,12 @@ async def test_les_sources_montrent_les_taches_et_ce_qui_les_bloque(client, auth
     assert ps.empreinte(sources) != ps.empreinte(await ps.sources_du_projet(db_session, projet))
 
 
+def test_une_nouvelle_consigne_fait_refaire_les_resumes(monkeypatch):
+    avant = ps.empreinte("mêmes sources")
+    monkeypatch.setattr(ps, "VERSION_CONSIGNE", ps.VERSION_CONSIGNE + 1)
+    assert ps.empreinte("mêmes sources") != avant
+
+
 @pytest.mark.asyncio
 async def test_les_taches_terminees_ne_sont_pas_des_chantiers_en_cours(client, auth_headers, db_session):
     projet = await _projet(client, auth_headers, db_session)
