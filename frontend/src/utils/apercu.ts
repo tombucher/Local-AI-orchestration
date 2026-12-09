@@ -24,7 +24,7 @@ export const MARQUE_SONDE = 'apercu-orchestrateur';
 const SONDE = `<script>(function(){
 function envoyer(n,a){try{parent.postMessage({source:'${MARQUE_SONDE}',niveau:n,message:Array.prototype.map.call(a,function(x){try{return typeof x==='string'?x:x instanceof Error?(x.name+' : '+x.message):JSON.stringify(x)}catch(e){return String(x)}}).join(' ')},'*')}catch(e){}}
 ['error','warn','log'].forEach(function(n){var o=console[n];console[n]=function(){envoyer(n,arguments);o.apply(console,arguments)}});
-window.addEventListener('error',function(e){envoyer('error',[e.message+(e.lineno?' (ligne '+e.lineno+')':'')])});
+window.addEventListener('error',function(e){var m=e.message==='Script error.'?'Erreur dans un script dont le navigateur masque le détail (page coupée, ou script externe)':e.message;envoyer('error',[m+(e.lineno?' (ligne '+e.lineno+')':'')])});
 window.addEventListener('unhandledrejection',function(e){envoyer('error',['Promesse rejetée : '+(e.reason&&e.reason.message||e.reason)])});
 })();</script>`;
 
@@ -63,6 +63,10 @@ export const assemblerApercu = (entry: string, files: FichierApercu[]): string =
       );
     }
   }
+  // Page coupée au milieu d'un <script> (sortie tronquée par le modèle) : sans
+  // fermeture, les scripts ajoutés ensuite tombaient DANS ce script inachevé et
+  // tout partait en une seule erreur de syntaxe (tâche 568, « Script error. »)
+  if (scriptNonFerme(html)) html = `${html}\n</script>`;
   if (scriptsDiffere.length) {
     html = /<\/body>/i.test(html)
       ? html.replace(/<\/body>/i, `${scriptsDiffere.join('\n')}\n</body>`)
@@ -71,6 +75,9 @@ export const assemblerApercu = (entry: string, files: FichierApercu[]): string =
   // La sonde passe avant tout script du site, pour capter ses premières erreurs
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}\n${SONDE}`) : `${SONDE}\n${html}`;
 };
+
+const scriptNonFerme = (html: string) =>
+  (html.match(/<script\b/gi) ?? []).length > (html.match(/<\/script>/gi) ?? []).length;
 
 // ------------------------------------------------- projet sans page HTML --
 
@@ -125,18 +132,44 @@ const ID_CHERCHE = /(?:getElementById\(\s*|querySelector(?:All)?\(\s*)["'`]#?([A
  * sans page HTML, personne ne les fournit et le script s'arrête aussitôt.
  * Une toile pour ce qui ressemble à une scène de dessin, un bloc sinon.
  */
+// querySelector('.classe') ou 'div' : seuls les « #id » et getElementById comptent
 const elementsAttendus = (scripts: FichierApercu[]): string => {
+  return idsCherches(scripts)
+    .map((id) => (/canvas|scene|toile|webgl|gl$|stage/i.test(id) ? `<canvas id="${id}"></canvas>` : `<div id="${id}"></div>`))
+    .join('\n');
+};
+
+const idsCherches = (scripts: FichierApercu[]): string[] => {
   const ids = new Set<string>();
   for (const f of scripts) {
     for (const m of f.content.matchAll(ID_CHERCHE)) {
-      // querySelector('.classe') ou 'div' : seuls les « #id » et getElementById comptent
       if (m[0].includes('querySelector') && !m[0].includes('#')) continue;
       ids.add(m[1]);
     }
   }
-  return [...ids]
-    .map((id) => (/canvas|scene|toile|webgl|gl$|stage/i.test(id) ? `<canvas id="${id}"></canvas>` : `<div id="${id}"></div>`))
-    .join('\n');
+  return [...ids];
+};
+
+/**
+ * Pourquoi la page du projet (écrite par une AUTRE tâche) ne peut pas montrer
+ * le code de celle-ci, ou null si elle convient.
+ *
+ * Cas du projet « Catalogue » : la seule page était celle de la tâche « Test et
+ * débogage », coupée à 58 000 caractères en plein script, et sans le
+ * `#viz-canvas` que cherche app.js. L'aperçu affichait une erreur qui ne venait
+ * pas du code à valider.
+ */
+export const pageInutilisable = (page: string, scripts: FichierApercu[]): string | null => {
+  const texte = page.trim();
+  if (scriptNonFerme(texte) || /<style\b/i.test(texte) && !/<\/style>/i.test(texte)) {
+    return 'est coupée au milieu d\'un script';
+  }
+  if (!/<\/(body|html)>\s*$/i.test(texte)) return 'est incomplète';
+  const ids = idsCherches(scripts);
+  if (ids.length > 0 && !ids.some((id) => new RegExp(`id=["']${echapperRegex(id)}["']`).test(page))) {
+    return `ne contient aucun des éléments que le script attend (#${ids.slice(0, 2).join(', #')})`;
+  }
+  return null;
 };
 
 /**

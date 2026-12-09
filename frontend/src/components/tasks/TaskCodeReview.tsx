@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import type { Task } from '../../types/task.types';
 import api from '../../services/api';
-import { assemblerApercu, MARQUE_SONDE, preparerApercu, type MessageConsole } from '../../utils/apercu';
+import { assemblerApercu, MARQUE_SONDE, pageInutilisable, preparerApercu, type MessageConsole } from '../../utils/apercu';
 import { CodeViewer } from './CodeViewer';
 
 interface FichierTache {
@@ -76,7 +76,17 @@ export const TaskCodeReview = ({ task, onErreurs }: TaskCodeReviewProps) => {
   // Page de la tâche, du projet, ou page minimale si le projet n'en a pas.
   // La page du projet peut être celle d'une autre tâche, cassée : on peut
   // alors voir le code de cette tâche sur une page minimale
-  const [pageMinimale, setPageMinimale] = useState(false);
+  // null : choix automatique ; true / false : choix de l'utilisateur
+  const [choixPageMinimale, setPageMinimale] = useState<boolean | null>(null);
+  // La page du projet vient d'une autre tâche : coupée, ou sans les éléments que
+  // ce code attend, elle montrerait une erreur qui n'est pas la sienne
+  const raisonPage = useMemo(() => {
+    if (!data?.entry || data.files.some((f) => f.mine && f.path === data.entry)) return null;
+    const page = data.files.find((f) => f.path === data.entry);
+    if (!page) return null;
+    return pageInutilisable(page.content, data.files.filter((f) => f.mine && /\.(m?js)$/.test(f.path)));
+  }, [data]);
+  const pageMinimale = choixPageMinimale ?? raisonPage !== null;
   const apercu = useMemo(() => {
     if (!data) return null;
     if (pageMinimale) {
@@ -161,14 +171,18 @@ export const TaskCodeReview = ({ task, onErreurs }: TaskCodeReviewProps) => {
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-ink-line bg-paper-warm text-xs text-ink-faint">
             <span className="truncate">
               {apercu.secours
-                ? 'Le projet n\'a pas de page HTML : page minimale qui charge ses styles et scripts'
+                ? raisonPage && pageMinimale
+                  ? `${data.entry}, la page du projet, ${raisonPage} : page minimale qui charge les styles et scripts`
+                  : data.entry
+                    ? 'Page minimale qui charge les styles et scripts du projet'
+                    : 'Le projet n\'a pas de page HTML : page minimale qui charge ses styles et scripts'
                 : pageDuProjet
                   ? `${apercu.entry}, la page du projet, avec le code de cette tâche`
                   : `${apercu.entry} — aperçu isolé : le code n'a accès ni à l'orchestrateur ni à tes données`}
             </span>
             <span className="flex shrink-0 items-center gap-3">
               {choixDePage && (
-                <button onClick={() => setPageMinimale((v) => !v)} className="hover:text-accent">
+                <button onClick={() => setPageMinimale(!pageMinimale)} className="hover:text-accent">
                   {pageMinimale ? 'Page du projet' : 'Page minimale'}
                 </button>
               )}
