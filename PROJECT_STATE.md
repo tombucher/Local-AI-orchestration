@@ -8,6 +8,17 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 9 décembre 2026 — lot 2, étape 2 : ta journée et UN projet
+
+Page Assistant, sous le café (`services/assistant.py`, `api/v1/assistant.py`, `components/assistant/TaJournee.tsx` ; migration `add_assistant` : `assistant_journees`, `assistant_propositions`).
+- **« Qu'as-tu à faire ? »** en texte libre et l'horizon (aujourd'hui, deux jours, la semaine). Le modèle rapide en tire ce qui est pris, l'organisation et le temps libre, que l'utilisateur peut corriger. Le prompt donne la date exacte de chaque jour : sans elle, gemma confondait « demain » et « jeudi ». Le code plafonne le temps libre au maximum possible (jusqu'à 19 h, 6 h par jour suivant) : le modèle ne peut que retirer du temps. Moins d'une heure avant 19 h, l'horizon commence le lendemain.
+- **L'envie** : boutons et texte libre. **La proposition** : le modèle des résumés (qwen4) choisit jusqu'à 3 projets avec une raison. Il ne voit que les projets éligibles : en cours, avec un résumé, ni mis de côté, ni refusés aujourd'hui, ni bloqués (la tâche du geste attend une tâche non terminée), et dont le geste tient dans le temps libre. Le code retire les ids inventés. Le reste de la file suit la règle (échéance la plus proche, puis projet oublié depuis le plus longtemps), qui sert aussi quand le modèle n'est pas disponible.
+- **Réponses** : oui, autre chose (la suivante est déjà prête, sans attente), pas en ce moment (projet écarté 14 jours), pas aujourd'hui. Ou du texte libre : le modèle rapide le classe et en tire une contrainte (« pas de code aujourd'hui »), et la file est refaite en en tenant compte. Après trois refus, l'assistant n'insiste pas.
+- **Après un oui** : « Demander à l'IA de préparer ». C'est la tâche du geste si l'IA peut le faire, sinon une tâche de rédaction. Un seul travail préparé à la fois, et un seul résultat à relire.
+- **Le soir** : « Où en es-tu ? », à partir de 17 h et au moins deux heures après le oui. La durée réelle corrige les estimations suivantes : médiane des 10 derniers bilans, à partir de 3 bilans, bornée entre 0,5 et 3.
+- Vérifié avec les vrais modèles sur un compte jetable. Une clé React en double (journée n° 1 et proposition n° 1) dupliquait le résumé de la journée : corrigé.
+- Tests : test_assistant.py (412 tests).
+
 ## 🗓 9 décembre 2026 — lot 2, étape 1 : le café
 
 Revu avec Tom avant de coder : l'assistant commence par un café de 5 à 10 minutes, puis « qu'as-tu à faire aujourd'hui ? » en texte libre, l'horizon (jour, deux jours, semaine), l'envie, et enfin la proposition (étapes suivantes).

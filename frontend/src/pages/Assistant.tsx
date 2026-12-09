@@ -13,6 +13,7 @@ import { Navbar } from '../components/Layout/Navbar';
 import { Sidebar } from '../components/Layout/Sidebar';
 import Loader from '../components/ui/Loader';
 import { cafeApi } from '../services/cafeApi';
+import { TaJournee } from '../components/assistant/TaJournee';
 import { Cafe, IdeeDuJour, JOURS, Portee, PORTEES, VeilleCafe } from '../types/cafe.types';
 
 const court = (texte: string | null, max = 180) =>
@@ -242,6 +243,8 @@ export const Assistant = () => {
                   )}
                 </section>
               )}
+
+              <TaJournee />
 
               <section className="mt-12">
                 <p className="kicker mb-1">Les veilles du café</p>

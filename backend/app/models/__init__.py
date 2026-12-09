@@ -15,6 +15,7 @@ from app.models.rss_feed import RssFeed
 from app.models.project_document import ProjectDocument, DocumentKind
 from app.models.project_summary import ProjectSummary
 from app.models.cafe import CafeDuJour
+from app.models.assistant import JourneeAssistant, PropositionAssistant
 
 __all__ = [
     "User",
@@ -31,4 +32,6 @@ __all__ = [
     "ProjectDocument", "DocumentKind",
     "ProjectSummary",
     "CafeDuJour",
+    "JourneeAssistant",
+    "PropositionAssistant",
 ]

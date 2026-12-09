@@ -1,0 +1,63 @@
+export type Horizon = 'jour' | 'deux_jours' | 'semaine';
+export type ReponseAssistant = 'oui' | 'autre_chose' | 'pas_en_ce_moment' | 'pas_aujourdhui';
+export type Bilan = 'fait' | 'en_partie' | 'pas_fait';
+
+export interface JourneeAssistant {
+  id: number;
+  jour: string;
+  horizon: Horizon;
+  texte: string | null;
+  pris: string[];
+  organisation: string;
+  temps_libre_min: number;
+  envie: string | null;
+  contraintes: string[];
+}
+
+export interface PropositionAssistant {
+  id: number;
+  project_id: number;
+  projet: string;
+  espace: string | null;
+  raison: string | null;
+  geste: string | null;
+  duree: string | null;
+  duree_corrigee_min: number;
+  qui: 'toi' | 'ia' | null;
+  tache_id: number | null;
+  ia_peut_preparer: string | null;
+  source: 'modele' | 'regle';
+  reponse: ReponseAssistant | null;
+  tache_preparee_id: number | null;
+  bilan: Bilan | null;
+}
+
+export interface Aujourdhui {
+  journee: JourneeAssistant | null;
+  proposition: PropositionAssistant | null;
+  acceptee: PropositionAssistant | null;
+  bilan_a_faire: PropositionAssistant | null;
+  fin: string | null;
+  correction: number;
+}
+
+export interface ReponseRetenue {
+  reponse: ReponseAssistant;
+  contrainte: string | null;
+  proposition: PropositionAssistant | null;
+  fin: string | null;
+}
+
+export const HORIZONS: { valeur: Horizon; libelle: string }[] = [
+  { valeur: 'jour', libelle: "Aujourd'hui" },
+  { valeur: 'deux_jours', libelle: 'Deux jours' },
+  { valeur: 'semaine', libelle: 'La semaine' },
+];
+
+/** « 45 min », « 1 h », « 3 h 30 » */
+export const enHeures = (minutes: number) => {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${String(m).padStart(2, '0')}` : `${h} h`;
+};

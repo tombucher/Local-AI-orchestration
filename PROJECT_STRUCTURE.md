@@ -28,7 +28,7 @@ backend/
 ├── requirements.txt           # dépendances runtime
 ├── requirements-dev.txt       # + pytest, pytest-asyncio, httpx, pytest-cov
 ├── pytest.ini                 # asyncio_mode=auto
-├── alembic/versions/          # 24 migrations (dernière : add_cafe)
+├── alembic/versions/          # 25 migrations (dernière : add_assistant)
 ├── app/
 │   ├── main.py                # FastAPI, CORS (settings), handlers d'erreurs, scheduler
 │   ├── core/
@@ -48,6 +48,7 @@ backend/
 │   │   ├── reports.py         # briefings quotidiens
 │   │   ├── resumes.py         # résumés de projet : liste, refaire, question → description et fiche
 │   │   ├── cafe.py            # le café : revue du matin, idées du jour, veilles du café
+│   │   ├── assistant.py       # la journée, UNE proposition, la réponse, le bilan du soir
 │   │   ├── settings.py        # modèles par usage, flux RSS, dossier de projets (browse, sync)
 │   │   └── time.py            # chrono / entrées de temps
 │   ├── models/                # User, UserSettings, Project, Task (+task_dependencies),
@@ -69,6 +70,7 @@ backend/
 │       ├── occupation.py            # generation_en_cours() : le travail de fond attend pendant une génération
 │       ├── project_summary.py       # résumé de projet par le modèle local (schéma JSON, empreinte des sources)
 │       ├── cafe.py                  # le café : une veille par jour, passage la veille au soir, idées du jour
+│       ├── assistant.py             # journée → temps libre, choix du modèle vérifié par le code, règle de repli
 │       ├── llm_client.py            # génération code/texte (streaming, double passe thinking)
 │       ├── unified_orchestrator.py  # dispatch par type de tâche, veille, financements,
 │       │                            # veille visuelle, retry
@@ -132,7 +134,7 @@ frontend/
     │   ├── Dashboard.tsx      # « une de journal » : briefing, ce qui t'attend, projets, échéances
     │   ├── Login.tsx / Register.tsx / Settings.tsx
 │   ├── Resumes.tsx        # résumés des projets en cours, question → fiche (aperçu avant écriture)
-│   ├── Assistant.tsx      # l'assistant du matin : le café (trouvailles du jour, idées, veilles)
+│   ├── Assistant.tsx      # l'assistant du matin : le café, puis ta journée (components/assistant/TaJournee.tsx)
     │   ├── Projects/          # ProjectsList, ProjectDetail, ProjectForm, ProjectAnalysis,
     │   │                      # ProjectMoodboard
     │   └── Tasks/             # TasksList, TaskDetail, TaskForm
