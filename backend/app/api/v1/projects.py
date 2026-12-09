@@ -1197,6 +1197,10 @@ async def finalize_with_validation(
     for task in created_tasks:
         await db.refresh(task)
 
+    # Projet web en plusieurs scripts sans page pour les réunir
+    from app.services.project_workspace import assurer_page_assemblage
+    await assurer_page_assemblage(db, project.id)
+
     # 6. Retourner le résultat
     return FinalizeProjectResponse(
         project_id=project.id,

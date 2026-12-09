@@ -17,11 +17,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.project import Project
-from app.models.task import Task, TaskStatus, TaskType, task_dependencies
+from app.models.task import Task, TaskPriority, TaskStatus, TaskType, task_dependencies
 from app.services.code_cleanup import split_multi_file
 from app.services.code_contract import extract_contract, format_contract
 from app.services.code_language import effective_path, file_slug
@@ -160,6 +160,9 @@ _CREATION = re.compile(
     r'^\s*(d[ée]velopp|cr[ée]ation|cr[ée]er|r[ée]alis|impl[ée]ment|programm|cod(?:er|age)|ajout|construction)',
     re.IGNORECASE)
 _WEB = ('.html', '.htm', '.css', '.js', '.mjs')
+_INDICES_WEB = re.compile(
+    r'\b(web|webgl|three(?:\.js)?|gsap|canvas|shaders?|navigateur|site|html|css|javascript|js|scroll|svg)\b',
+    re.IGNORECASE)
 # « Correction bug », « Corriger l'erreur JS », « Réparer l'export »… : une tâche
 # qui répare un fichier existant au lieu d'en créer un
 _CORRECTION = re.compile(
@@ -185,7 +188,12 @@ def build_file_plan(tasks: List[Task]) -> Dict[int, Optional[str]]:
     plan: Dict[int, Optional[str]] = {}
     used: Dict[str, int] = {}
     deduits = {t.id: infer_artifact_path(t) for t in tasks}
-    projet_web = any(p and p.lower().endswith(_WEB) for p in deduits.values())
+    projet_web = any(p and p.lower().endswith(_WEB) for p in deduits.values()) or (
+        # Aucune tâche ne nomme de fichier, mais elles parlent WebGL, GSAP, scroll… :
+        # sans ça les parties restaient « transverses » et réécrivaient le même fichier
+        not any(deduits.values())
+        and any(_INDICES_WEB.search(' '.join(filter(None, [t.title, t.description]))) for t in tasks)
+    )
 
     for task in sorted(tasks, key=lambda t: t.id):
         path = deduits[task.id]
@@ -397,6 +405,7 @@ async def build_workspace_context(
         "5. Si le code d'une dépendance manque, appuie-toi sur son intitulé et reste cohérent avec le plan.",
         "6. Aucun texte hors du fichier : pas de phrase d'introduction, pas de balises ``` autour du code.",
     ]
+    rules += regles_de_cohabitation(own_path, plan)
     sections.append('\n'.join(rules))
 
     # --- Contrat d'interface -----------------------------------------------
@@ -484,3 +493,129 @@ def _fichier_a_corriger(task: Task, siblings: List[Task], plan: Dict[int, Option
             # Une tâche à plusieurs fichiers garde les autres dans le contexte
             return own_path, fichiers[own_path].strip(), None if plusieurs else sibling.id
     return None, None, None
+
+
+# ------------------------------------------------------- page d'assemblage --
+# Projet « Catalogue Expérimentations Visuelles » (18/11) : navigation, première
+# et deuxième expérience écrivaient chacune app.js, et aucune tâche n'écrivait la
+# page qui les réunit. Le seul index.html était le rapport de la tâche « Test et
+# débogage » : le catalogue n'a jamais montré qu'une expérience. Depuis, chaque
+# partie a son fichier ; il faut encore une page qui les charge toutes, et des
+# parties qui savent cohabiter sur cette page.
+
+PAGE_ASSEMBLAGE = "index.html"
+_SCRIPTS = ('.js', '.mjs')
+
+
+def _est_page(chemin: str) -> bool:
+    return chemin.lower().endswith(PAGE_EXTENSIONS)
+
+
+def _est_script(chemin: str) -> bool:
+    return chemin.lower().endswith(_SCRIPTS)
+
+
+def section_de(chemin: str) -> str:
+    """Id de la section que la page réserve au script `chemin` : son nom sans extension."""
+    nom = chemin.rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    return re.sub(r'[^a-z0-9-]+', '-', nom.lower()).strip('-') or 'partie'
+
+
+def _chemins(plan: Dict[int, Optional[str]]) -> List[str]:
+    return list(dict.fromkeys(p for p in plan.values() if p))
+
+
+def besoin_page_assemblage(tasks: List[Task]) -> bool:
+    """Plusieurs scripts au plan et aucune page HTML pour les charger."""
+    chemins = _chemins(build_file_plan(tasks))
+    if any(_est_page(p) for p in chemins):
+        return False
+    return sum(_est_script(p) for p in chemins) >= 2
+
+
+def regles_de_cohabitation(own_path: Optional[str], plan: Dict[int, Optional[str]]) -> List[str]:
+    """Consignes pour qu'une page charge toutes les parties, et que chaque partie
+    tienne dans sa section sans écraser les autres."""
+    if not own_path:
+        return []
+    chemins = _chemins(plan)
+    scripts = [p for p in chemins if _est_script(p)]
+    if len(scripts) < 2:
+        return []
+    if _est_page(own_path) and sum(_est_page(p) for p in chemins) == 1:
+        styles = [p for p in chemins if p.lower().endswith('.css')]
+        sections = ", ".join(f"`<section id=\"{section_de(s)}\">` pour `{s}`" for s in scripts)
+        return [
+            "7. Cette page ASSEMBLE tout le projet. Elle charge "
+            + (f"chaque feuille de styles ({', '.join(f'`{s}`' for s in styles)}) dans le `<head>` et " if styles else "")
+            + f"chacun des {len(scripts)} scripts ({', '.join(f'`{s}`' for s in scripts)}) avant `</body>`, "
+            "avec `defer` (ou `type=\"module\"` si le script utilise import). "
+            f"Elle réserve à chaque partie sa section, dans cet ordre : {sections}. "
+            "Ne recopie le code d'aucune partie. Si le projet présente plusieurs pièces "
+            "(catalogue, galerie, expériences), ajoute une navigation simple entre les sections."
+        ]
+    if _est_script(own_path):
+        section = section_de(own_path)
+        autres = ", ".join(f"`{s}`" for s in scripts if s != own_path)
+        return [
+            f"7. Ce script partage la page avec {autres}. Il dessine UNIQUEMENT dans "
+            f"`#{section}`, la section que la page lui réserve (s'il ne la trouve pas, il la crée à la fin "
+            f"du `<body>`) : ses canvas et éléments sont créés DEDANS, ses id et classes commencent par "
+            f"`{section}-`, aucune variable globale (fonction autoexécutée ou module). Il ne réutilise pas "
+            "les id d'une autre partie et ne prend le contrôle du scroll ou de toute la page que si c'est "
+            "son rôle (navigation)."
+        ]
+    return []
+
+
+async def assurer_page_assemblage(db: AsyncSession, project_id: int) -> Optional[Task]:
+    """Crée la tâche « Page d'assemblage » si le projet en a besoin, et la fait
+    dépendre de toutes les parties (générée en dernier, elle les voit toutes).
+
+    Appelée après chaque création de tâches. Renvoie la tâche créée, ou None.
+    """
+    taches = (await db.execute(
+        select(Task).where(
+            Task.project_id == project_id,
+            Task.task_type == TaskType.CODE_GENERATION,
+            Task.status != TaskStatus.CANCELLED,
+        ).order_by(Task.id)
+    )).unique().scalars().all()
+
+    existante = next((t for t in taches if (t.task_metadata or {}).get('assemblage')), None)
+    creee = None
+    if existante is None:
+        if not besoin_page_assemblage(list(taches)):
+            return None
+        existante = creee = Task(
+            project_id=project_id,
+            title=f"Page d'assemblage : {PAGE_ASSEMBLAGE}",
+            description=(
+                "La page qui réunit les parties du projet : elle charge toutes les feuilles de styles "
+                "et tous les scripts du plan, et réserve à chaque partie sa section. Ajoutée "
+                "automatiquement : sans elle, aucune page ne montrait l'ensemble. À générer en "
+                "dernier, une fois les parties écrites."
+            ),
+            task_type=TaskType.CODE_GENERATION,
+            priority=TaskPriority.P2,
+            # En attente, comme toutes les tâches créées : c'est l'utilisateur qui active
+            status=TaskStatus.CREATED,
+            task_metadata={'artifact_path': PAGE_ASSEMBLAGE, 'assemblage': True},
+        )
+        db.add(creee)
+        await db.flush()
+        logger.info(f"🧩 Projet {project_id} : tâche « Page d'assemblage » ajoutée (#{creee.id})")
+
+    # Dépendances : toutes les parties qui ont un fichier, y compris celles
+    # ajoutées après la création de la page
+    plan = build_file_plan([t for t in taches if t.id != existante.id])
+    parties = [t.id for t in taches if t.id != existante.id and plan.get(t.id)]
+    deja = set((await db.execute(
+        select(task_dependencies.c.depends_on_id).where(task_dependencies.c.task_id == existante.id)
+    )).scalars().all())
+    nouvelles = [{"task_id": existante.id, "depends_on_id": tid} for tid in parties if tid not in deja]
+    if nouvelles:
+        await db.execute(insert(task_dependencies).values(nouvelles))
+    if creee is not None or nouvelles:
+        await db.commit()
+    return creee

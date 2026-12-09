@@ -62,6 +62,9 @@ backend/
 │       ├── briefing.py              # briefing à l'heure locale, préparé à l'ouverture si absent
 │       ├── task_chain.py            # contexte amont d'une tâche (résultats des tâches précédentes)
 │       ├── code_language.py / code_contract.py / project_export.py  # langage d'après le contenu, cohérence, export zip
+│       ├── project_workspace.py     # plan de fichiers (une tâche = un fichier), contexte partagé,
+│       │                            # page d'assemblage auto (assurer_page_assemblage) quand plusieurs scripts sans page
+│       ├── occupation.py            # generation_en_cours() : le travail de fond attend pendant une génération
 │       ├── llm_client.py            # génération code/texte (streaming, double passe thinking)
 │       ├── unified_orchestrator.py  # dispatch par type de tâche, veille, financements,
 │       │                            # veille visuelle, retry

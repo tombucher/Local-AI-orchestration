@@ -724,6 +724,13 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
             await self.db.execute(insert(task_dependencies).values(links))
             await self.db.commit()
 
+        # Projet web en plusieurs scripts sans page pour les réunir : la page
+        # d'assemblage est ajoutée (le catalogue du 18/11 n'en avait pas)
+        from app.services.project_workspace import assurer_page_assemblage
+        page = await assurer_page_assemblage(self.db, project_id)
+        if page is not None:
+            created_tasks.append(page)
+
         return created_tasks
 
     async def refine_task_suggestion(self, task: TaskSuggestion, user_prompt: str) -> TaskSuggestion:

@@ -99,6 +99,10 @@ def fichiers_de_la_tache(task: Task, plan: Dict[int, Optional[str]]) -> Dict[str
     return {path: code + "\n"} if path else {}
 
 
+# Ce qu'une tâche transverse a créé hors du plan : visible, jamais page d'entrée
+DOSSIER_ANNEXES = "annexes/"
+
+
 async def collect_project_files(db: AsyncSession, project: Project) -> ProjectFiles:
     tasks = (await db.execute(
         select(Task).where(Task.project_id == project.id,
@@ -110,6 +114,10 @@ async def collect_project_files(db: AsyncSession, project: Project) -> ProjectFi
     # --- Code : le plan de fichiers, puis les retouches des tâches transverses
     code_tasks = [t for t in tasks if t.task_type == TaskType.CODE_GENERATION]
     plan = build_file_plan(code_tasks)
+    au_plan = {p for p in plan.values() if p}
+    # Fichiers déjà écrits par la tâche à qui le plan les confie
+    ecrits = {chemin for t in code_tasks if (t.generated_code or "").strip()
+              for chemin in [plan.get(t.id), *((t.task_metadata or {}).get("artifact_files") or [])] if chemin}
     by_path: Dict[str, ProducedFile] = {}
     renommes: List[str] = []
     for task in code_tasks:
@@ -118,6 +126,14 @@ async def collect_project_files(db: AsyncSession, project: Project) -> ProjectFi
             if prevu and path != prevu and len(split_multi_file(task.generated_code)) == 0:
                 renommes.append(f"« {task.title} » contient du {_langage(path)}, pas du {_langage(prevu)} : "
                                 f"rangé sous `{path}` au lieu de `{prevu}`.")
+            # Une tâche transverse (optimisation, tests…) retouche des fichiers
+            # déjà écrits ; ceux qu'elle crée vont dans annexes/. Le rapport de la
+            # tâche « Test et débogage » était devenu l'index.html du catalogue (18/11).
+            if not prevu and au_plan and path not in ecrits and path not in by_path:
+                annexe = f"{DOSSIER_ANNEXES}{file_slug(task.title, 40)}/{posixpath.basename(path)}"
+                pourquoi = "pas encore écrit par sa tâche" if path in au_plan else "absent du plan de fichiers"
+                renommes.append(f"« {task.title} » a écrit `{path}`, {pourquoi} : rangé sous `{annexe}`.")
+                path = annexe
             # Une tâche plus récente qui réécrit le même chemin le remplace
             by_path[path] = ProducedFile(path, body, task.id, task.title, "code")
     files.code = sorted(by_path.values(), key=lambda f: f.path)
@@ -143,7 +159,8 @@ async def collect_project_files(db: AsyncSession, project: Project) -> ProjectFi
                 f"documents/{rang:02d}-{_slug(task.title)}.md",
                 f"# {task.title}\n\n{task.generated_code.strip()}\n", task.id, task.title, "document"))
 
-    files.coherence = renommes + check_coherence({f.path: f.content for f in files.code})
+    files.coherence = renommes + check_coherence(
+        {f.path: f.content for f in files.code if not f.path.startswith(DOSSIER_ANNEXES)})
     return files
 
 
@@ -183,7 +200,8 @@ def zip_filename(project: Project) -> str:
 def entry_page(files: ProjectFiles) -> Optional[str]:
     """La page d'entrée du site, si le projet en a une — une vraie page HTML."""
     pages = [f.path for f in files.code
-             if f.path.endswith((".html", ".htm")) and detect_language(f.content) in ("html", None)]
+             if f.path.endswith((".html", ".htm")) and not f.path.startswith(DOSSIER_ANNEXES)
+             and detect_language(f.content) in ("html", None)]
     if not pages:
         return None
     return "index.html" if "index.html" in pages else pages[0]

@@ -390,6 +390,12 @@ async def create_task(
     await db.commit()
     await db.refresh(task)
 
+    # Une partie de plus dans un projet web sans page : la page d'assemblage
+    # est créée (ou dépend aussi de cette nouvelle partie)
+    if task.task_type == TaskType.CODE_GENERATION:
+        from app.services.project_workspace import assurer_page_assemblage
+        await assurer_page_assemblage(db, task.project_id)
+
     # Mettre à jour le score de maturité du projet
     maturity_service = MaturityService()
     await maturity_service.update_project_maturity_score(task.project_id, db)
