@@ -327,7 +327,9 @@ async def projets_a_resumer(db: AsyncSession, user_id: Optional[int] = None) -> 
     requete = select(Project).where(Project.status.in_(STATUTS_RESUMES))
     if user_id is not None:
         requete = requete.where(Project.user_id == user_id)
-    projets = list((await db.execute(requete.order_by(Project.id))).unique().scalars().all())
+    from app.services.cafe import est_projet_du_cafe
+    projets = [p for p in (await db.execute(requete.order_by(Project.id))).unique().scalars().all()
+               if not est_projet_du_cafe(p)]
     lignes = {l.project_id: l for l in (await db.execute(
         select(ProjectSummary).where(ProjectSummary.project_id.in_([p.id for p in projets]))
     )).scalars().all()}

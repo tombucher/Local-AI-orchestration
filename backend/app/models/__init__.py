@@ -14,6 +14,7 @@ from app.models.daily_report import DailyReport
 from app.models.rss_feed import RssFeed
 from app.models.project_document import ProjectDocument, DocumentKind
 from app.models.project_summary import ProjectSummary
+from app.models.cafe import CafeDuJour
 
 __all__ = [
     "User",
@@ -29,4 +30,5 @@ __all__ = [
     "RssFeed",
     "ProjectDocument", "DocumentKind",
     "ProjectSummary",
+    "CafeDuJour",
 ]

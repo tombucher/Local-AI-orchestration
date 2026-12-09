@@ -72,6 +72,8 @@ async def lister(current_user: User = Depends(get_current_user), db: AsyncSessio
         select(Project).where(Project.user_id == current_user.id,
                               Project.status.in_(resumes.STATUTS_RESUMES))
     )).unique().scalars().all())
+    from app.services.cafe import est_projet_du_cafe
+    projets = [p for p in projets if not est_projet_du_cafe(p)]
     projets.sort(key=lambda p: (p.priority_rank is None, p.priority_rank or 0, (p.space or ""), p.name.lower()))
     lignes = {l.project_id: l for l in (await db.execute(
         select(ProjectSummary).where(ProjectSummary.project_id.in_([p.id for p in projets]))

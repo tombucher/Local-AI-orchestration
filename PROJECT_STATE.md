@@ -8,6 +8,16 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 9 décembre 2026 — lot 2, étape 1 : le café
+
+Revu avec Tom avant de coder : l'assistant commence par un café de 5 à 10 minutes, puis « qu'as-tu à faire aujourd'hui ? » en texte libre, l'horizon (jour, deux jours, semaine), l'envie, et enfin la proposition (étapes suivantes).
+- **Chaque veille du café a son jour** (`veille_topics.cafe_jour`, 0 = lundi ; migration `add_cafe`) : elle passe la veille au soir à 18 h, heure de Paris (`cafe.prochain_passage`, branché dans `VeilleTopic.calculate_next_scan`). Si le Mac dormait, elle passe au réveil, toujours après les générations en cours.
+- **Trois veilles types** à activer d'un bouton : Appels d'offres (lundi), Revue de presse écologique (mardi), Tendances visuelles (mercredi). Plus la création d'une veille du café (nom, portée, mots-clés, jour). Premier passage lancé tout de suite.
+- Elles vivent dans un projet « Le café », créé à la première activation. Sa description sert de contexte au tri par pertinence. La marque est rangée dans `ideation_context`, parce que le formulaire du projet réécrit `features`. Ce projet n'a jamais de résumé.
+- **La revue du matin** (`GET /cafe`) : seulement les veilles du jour, 8 trouvailles au plus de la dernière semaine (les écartées exclues). **1 à 3 idées** (`GET /cafe/idees`, modèle rapide, schéma JSON) : un id de projet inventé est retiré. Écrites une fois par jour dans `cafe_du_jour`, refaites seulement si les trouvailles changent.
+- Page **Assistant** (`/assistant`, barre latérale) : le café en premier.
+- Tests : test_cafe.py (402 tests).
+
 ## 🗓 9 décembre 2026 — lot 1 : des résumés fiables et des fiches complétées
 
 - **Résumé de chaque projet en cours** (ACTIVE, PLANNING), table `project_summaries` (migration `add_project_summaries`) : où ça en est, ce qui bloque, le prochain geste, sa durée (15 min, 1 h ou demi-journée, pour le geste seulement), qui peut le faire (toi ou l'IA), ce que l'IA peut préparer, ce qui manque dans la fiche, et LA question la plus utile. `services/project_summary.py`.

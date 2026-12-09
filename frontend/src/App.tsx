@@ -23,6 +23,7 @@ import { TaskDetail } from './pages/Tasks/TaskDetail';
 import { TaskForm } from './pages/Tasks/TaskForm';
 import { Settings } from './pages/Settings';
 import { Resumes } from './pages/Resumes';
+import { Assistant } from './pages/Assistant';
 import { BriefingNotifier } from './components/Layout/BriefingNotifier';
 
 function App() {
@@ -117,6 +118,16 @@ function App() {
           element={
             <ProtectedRoute>
               <ProjectMoodboard />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Assistant du matin (lot 2) : le café d'abord */}
+        <Route
+          path="/assistant"
+          element={
+            <ProtectedRoute>
+              <Assistant />
             </ProtectedRoute>
           }
         />

@@ -55,6 +55,8 @@ class VeilleTopic(Base):
 
     # Configuration de scan
     scan_frequency = Column(String(50), nullable=False, default="weekly")  # daily, weekly, monthly
+    # Veille du café : jour où ses trouvailles sont servies (0 = lundi … 6 = dimanche)
+    cafe_jour = Column(Integer, nullable=True)
     min_relevance_score = Column(Integer, default=60)  # Seuil de pertinence 0-100
 
     # Scheduling
@@ -81,6 +83,11 @@ class VeilleTopic(Base):
     def calculate_next_scan(self) -> datetime:
         """Calcule la prochaine date de scan selon la fréquence"""
         now = datetime.utcnow()
+
+        if self.cafe_jour is not None:
+            # La veille du café tourne la veille au soir : servie prête le matin
+            from app.services.cafe import prochain_passage
+            return prochain_passage(self.cafe_jour)
 
         if self.scan_frequency == "daily":
             return now + timedelta(days=1)

@@ -4,13 +4,14 @@
  * - Mobile responsive (cachée < lg)
  */
 
-import { Home, FolderKanban, CheckSquare, Settings, BookOpen } from 'lucide-react';
+import { Home, FolderKanban, CheckSquare, Settings, BookOpen, Coffee } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 
 export const navItems = [
   { name: 'Le journal', href: '/dashboard', icon: Home },
   { name: 'Projets', href: '/projects', icon: FolderKanban },
   { name: 'Tâches', href: '/tasks', icon: CheckSquare },
+  { name: 'Assistant', href: '/assistant', icon: Coffee },
   { name: 'Résumés', href: '/resumes', icon: BookOpen },
   { name: 'Paramètres', href: '/settings', icon: Settings },
 ];
