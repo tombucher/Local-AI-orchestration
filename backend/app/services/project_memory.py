@@ -156,7 +156,15 @@ async def build_project_memory(
     )).unique().scalars().all()
     if tasks:
         titles = _dedupe([t.title for t in tasks], MAX_TASK_TITLES)
-        lines.append("Chantiers en cours : " + " ; ".join(titles))
+        # Terminées à part : toutes « en cours », elles faisaient croire au
+        # résumé du projet que rien n'était fini (projet de test 209)
+        finies = {t.title for t in tasks if t.status == TaskStatus.COMPLETED}
+        en_cours = [t for t in titles if t not in finies]
+        terminees = [t for t in titles if t in finies]
+        if en_cours:
+            lines.append("Chantiers en cours : " + " ; ".join(en_cours))
+        if terminees:
+            lines.append("Chantiers terminés : " + " ; ".join(terminees))
         for title in titles:
             vocabulary += _significant_words(title)
 

@@ -28,7 +28,7 @@ backend/
 ├── requirements.txt           # dépendances runtime
 ├── requirements-dev.txt       # + pytest, pytest-asyncio, httpx, pytest-cov
 ├── pytest.ini                 # asyncio_mode=auto
-├── alembic/versions/          # 22 migrations (dernière : add_daily_report_fallback)
+├── alembic/versions/          # 23 migrations (dernière : add_project_summaries)
 ├── app/
 │   ├── main.py                # FastAPI, CORS (settings), handlers d'erreurs, scheduler
 │   ├── core/
@@ -46,6 +46,7 @@ backend/
 │   │   ├── ideation.py        # dialogue socratique (SSE)
 │   │   ├── orchestrator.py    # status, queue, stats, force generate
 │   │   ├── reports.py         # briefings quotidiens
+│   │   ├── resumes.py         # résumés de projet : liste, refaire, question → description et fiche
 │   │   ├── settings.py        # modèles par usage, flux RSS, dossier de projets (browse, sync)
 │   │   └── time.py            # chrono / entrées de temps
 │   ├── models/                # User, UserSettings, Project, Task (+task_dependencies),
@@ -65,6 +66,7 @@ backend/
 │       ├── project_workspace.py     # plan de fichiers (une tâche = un fichier), contexte partagé,
 │       │                            # page d'assemblage auto (assurer_page_assemblage) quand plusieurs scripts sans page
 │       ├── occupation.py            # generation_en_cours() : le travail de fond attend pendant une génération
+│       ├── project_summary.py       # résumé de projet par le modèle local (schéma JSON, empreinte des sources)
 │       ├── llm_client.py            # génération code/texte (streaming, double passe thinking)
 │       ├── unified_orchestrator.py  # dispatch par type de tâche, veille, financements,
 │       │                            # veille visuelle, retry
@@ -127,6 +129,7 @@ frontend/
     ├── pages/
     │   ├── Dashboard.tsx      # « une de journal » : briefing, ce qui t'attend, projets, échéances
     │   ├── Login.tsx / Register.tsx / Settings.tsx
+│   ├── Resumes.tsx        # résumés des projets en cours, question → fiche (aperçu avant écriture)
     │   ├── Projects/          # ProjectsList, ProjectDetail, ProjectForm, ProjectAnalysis,
     │   │                      # ProjectMoodboard
     │   └── Tasks/             # TasksList, TaskDetail, TaskForm

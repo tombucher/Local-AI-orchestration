@@ -22,6 +22,7 @@ import { TasksList } from './pages/Tasks/TasksList';
 import { TaskDetail } from './pages/Tasks/TaskDetail';
 import { TaskForm } from './pages/Tasks/TaskForm';
 import { Settings } from './pages/Settings';
+import { Resumes } from './pages/Resumes';
 import { BriefingNotifier } from './components/Layout/BriefingNotifier';
 
 function App() {
@@ -116,6 +117,16 @@ function App() {
           element={
             <ProtectedRoute>
               <ProjectMoodboard />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Résumés de projet (assistant du matin, lot 1) */}
+        <Route
+          path="/resumes"
+          element={
+            <ProtectedRoute>
+              <Resumes />
             </ProtectedRoute>
           }
         />

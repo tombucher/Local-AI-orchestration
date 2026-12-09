@@ -14,7 +14,7 @@ from starlette.responses import Response
 from app.core.config import settings
 from app.core.database import check_db_schema
 from app.core.logging import setup_logging, set_correlation_id, get_correlation_id
-from app.api.v1 import auth, projects, tasks, time, orchestrator, settings as settings_router, reports, ideation
+from app.api.v1 import auth, projects, tasks, time, orchestrator, settings as settings_router, reports, ideation, resumes
 from app.api.errors import register_exception_handlers
 from app.services.scheduler import start_scheduler, stop_scheduler
 
@@ -168,6 +168,12 @@ app.include_router(
     ideation.router,
     prefix=f"{settings.API_V1_PREFIX}/ideation",
     tags=["Ideation"]
+)
+
+app.include_router(
+    resumes.router,
+    prefix=f"{settings.API_V1_PREFIX}/resumes",
+    tags=["resumes"]
 )
 
 # Enregistrer les handlers d'exceptions

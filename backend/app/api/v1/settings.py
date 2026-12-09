@@ -128,6 +128,9 @@ async def update_user_settings(
     # Mettre à jour seulement les champs fournis
     update_data = settings_update.model_dump(exclude_unset=True)
 
+    # Modèle des résumés vide : « comme l'analyse »
+    if 'ollama_model_summary' in update_data and not update_data['ollama_model_summary']:
+        update_data['ollama_model_summary'] = None
     for field, value in update_data.items():
         setattr(user_settings, field, value)
 

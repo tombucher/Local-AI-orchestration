@@ -275,6 +275,23 @@ async def sync_project_folders_job() -> None:
                 logger.error(f"❌ Synchronisation des dossiers (utilisateur {user_id}) : {e}", exc_info=True)
 
 
+async def refresh_project_summaries_job() -> None:
+    """
+    Job APScheduler : refait les résumés de projet dont les sources ont changé.
+
+    Un projet après l'autre, jamais pendant une génération (elle passe d'abord).
+    """
+    set_correlation_id()
+    from app.services.project_summary import rafraichir_ce_qui_a_change
+    async with AsyncSessionLocal() as db:
+        try:
+            faits = await rafraichir_ce_qui_a_change(db)
+            if faits:
+                logger.info(f"📝 {faits} résumé(s) de projet refait(s)")
+        except Exception as e:
+            logger.error(f"❌ Résumés de projet : {e}", exc_info=True)
+
+
 def start_scheduler() -> None:
     """
     Démarre le scheduler APScheduler
@@ -344,6 +361,19 @@ def start_scheduler() -> None:
         coalesce=True,
     )
 
+    # Job 6: Résumés de projet (assistant du matin) — premier passage peu après
+    # le démarrage, pour que les résumés existent quand on ouvre l'outil
+    scheduler.add_job(
+        refresh_project_summaries_job,
+        trigger=IntervalTrigger(minutes=15),
+        id='refresh_project_summaries',
+        name='Refresh project summaries',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+
     scheduler.start()
     logger.info(
         f"🚀 Scheduler started\n"
@@ -351,7 +381,8 @@ def start_scheduler() -> None:
         f"   - Daily reports: every day at {settings.BRIEFING_HOUR}:00 ({settings.TIMEZONE})\n"
         f"   - Veille recurrence check: every 15 min\n"
         f"   - Watchdog (stuck tasks): every 5 min\n"
-        f"   - Project folders sync: every 30 s"
+        f"   - Project folders sync: every 30 s\n"
+        f"   - Project summaries: every 15 min, when no generation runs"
     )
 
 

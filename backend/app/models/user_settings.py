@@ -64,6 +64,9 @@ class UserSettings(Base):
         nullable=True
     )
 
+    # Modèle des résumés de projet (assistant du matin). None = celui de l'analyse
+    ollama_model_summary: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
     # Dossier de projets (relatif au dossier du Mac partagé avec Docker) : un
     # sous-dossier par projet, contenant sa fiche .md. None = désactivé.
     projects_folder: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)

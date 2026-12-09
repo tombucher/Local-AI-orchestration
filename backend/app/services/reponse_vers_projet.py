@@ -105,3 +105,71 @@ async def appliquer_reponse_au_projet(db, project: Project, task: Task) -> Dict:
         project.description = proposition.strip()
     return {"description": (project.description or "").strip(), "previous": actuelle,
             "unchanged": not changee, "mode": mode}
+
+
+# ------------------------------------------------ question posée sur un projet --
+# Lot 1 de l'assistant : le résumé d'un projet pose la question la plus utile,
+# sans qu'aucune tâche ne la porte. Deux temps : proposer (rien n'est écrit,
+# l'utilisateur voit la modification), puis appliquer ce qu'il a accepté.
+
+def prompt_precision(project: Project, question: str, reponse: str) -> str:
+    return f"""Un projet est décrit en quelques paragraphes dans sa fiche. On a posé une question à la personne qui y travaille ; elle vient de répondre. Réécris la description pour qu'elle tienne compte de la réponse.
+
+DESCRIPTION ACTUELLE :
+{(project.description or '').strip() or '(vide)'}
+
+QUESTION POSÉE :
+{question.strip()}
+
+RÉPONSE :
+{reponse.strip()}
+
+RÈGLES :
+- Garde le texte tel quel partout où la réponse ne le concerne pas : mêmes phrases, même ton, même longueur à peu près.
+- Là où la description dit qu'un point reste à préciser, à compléter, à définir ou à choisir, et que la réponse le précise, remplace la question par la réponse, en une ou deux phrases. S'il ne reste plus rien à préciser sur la ligne, retire-la.
+- Si la description n'en parlait pas, ajoute la précision en une phrase, à l'endroit le plus logique.
+- N'invente rien : chaque fait ajouté vient de la réponse.
+- Pas de titre, pas de liste de tâches, pas de commentaire : uniquement la nouvelle description, en français."""
+
+
+def ajouter_sans_modele(description: str, question: str, reponse: str) -> str:
+    date = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    ajout = f"Précisé le {date} (« {question.strip()} ») : {reponse.strip()}"
+    return f"{description.rstrip()}\n\n{ajout}" if description.strip() else ajout
+
+
+async def proposer_precision(project: Project, question: str, reponse: str) -> Dict:
+    """La description réécrite, SANS l'écrire : l'utilisateur la voit d'abord."""
+    from app.services.modules.analyzer import AnalyzerModule
+
+    actuelle = (project.description or "").strip()
+    try:
+        analyzer = AnalyzerModule()
+        texte = await analyzer._generate_text_async(
+            prompt_precision(project, question, reponse), model=analyzer._FAST_FALLBACK_MODEL
+        )
+        proposition = re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL).strip().strip("`").strip()
+        if not _acceptable(proposition, actuelle):
+            raise ValueError("proposition inutilisable")
+        mode = "modele"
+    except Exception as e:
+        logger.warning(f"Projet {project.id} : précision non réécrite par le modèle ({e}), réponse ajoutée")
+        proposition, mode = ajouter_sans_modele(actuelle, question, reponse), "ajout"
+    return {"actuelle": actuelle, "proposee": proposition, "mode": mode}
+
+
+def appliquer_precision(project: Project, description: str, question: str, reponse: str) -> Dict:
+    """Écrit la description acceptée et garde la précédente dans l'historique."""
+    actuelle = (project.description or "").strip()
+    nouvelle = description.strip()
+    if not nouvelle or len(nouvelle) > MAX_DESCRIPTION:
+        raise ValueError("description vide ou trop longue")
+    historique = list(project.description_history or [])
+    historique.append({
+        "date": datetime.now(timezone.utc).isoformat(),
+        "question": question.strip(), "user_notes": reponse.strip(),
+        "previous": actuelle, "mode": "precision",
+    })
+    project.description_history = historique[-MAX_HISTORIQUE:]
+    project.description = nouvelle
+    return {"description": nouvelle, "previous": actuelle, "unchanged": nouvelle == actuelle}

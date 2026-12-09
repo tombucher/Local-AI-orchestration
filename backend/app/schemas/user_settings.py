@@ -28,6 +28,10 @@ class UserSettingsBase(BaseModel):
         default=None,
         description="Modèle Ollama pour génération de texte (futur)"
     )
+    ollama_model_summary: Optional[str] = Field(
+        default=None,
+        description="Modèle des résumés de projet (vide : celui de l'analyse)"
+    )
 
 
 class UserSettingsCreate(UserSettingsBase):
@@ -55,6 +59,7 @@ class UserSettingsUpdate(BaseModel):
     ollama_model_analysis: Optional[str] = None
     ollama_model_task_generation: Optional[str] = None
     ollama_model_text: Optional[str] = None
+    ollama_model_summary: Optional[str] = None
 
 
 class UserSettingsResponse(UserSettingsBase):

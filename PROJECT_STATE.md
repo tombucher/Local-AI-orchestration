@@ -8,6 +8,19 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 9 décembre 2026 — lot 1 : des résumés fiables et des fiches complétées
+
+- **Résumé de chaque projet en cours** (ACTIVE, PLANNING), table `project_summaries` (migration `add_project_summaries`) : où ça en est, ce qui bloque, le prochain geste, sa durée (15 min, 1 h ou demi-journée, pour le geste seulement), qui peut le faire (toi ou l'IA), ce que l'IA peut préparer, ce qui manque dans la fiche, et LA question la plus utile. `services/project_summary.py`.
+  - Sources : carnet du projet (`build_project_memory`), tâches ouvertes avec ce qui les bloque, fiche `.md`, les 12 fichiers du dossier modifiés le plus récemment (hors `Production/` et fichiers cachés). Rien de daté du jour : leur empreinte (sha256) dit quand refaire le résumé.
+  - Un projet par appel ; réponse contrainte par le schéma JSON (`format=` d'Ollama), revalidée par pydantic (durées et « qui » fermés), une seconde chance puis l'erreur est enregistrée et l'ancien résumé reste. Un id de tâche cité qui n'est pas une tâche ouverte est retiré. Consigne : rien d'inventé, ce qui est absent va dans « manques ».
+  - Modèle : nouveau réglage « Résumés » dans Paramètres (`user_settings.ollama_model_summary`, vide = celui de l'analyse) ; réglé sur qwen4 pour Tom. Mesuré : 7 à 26 s par projet.
+  - Planificateur toutes les 15 min (premier passage 2 min après le démarrage) : seulement les projets dont l'empreinte a changé, jamais pendant une génération (vérifié avant chaque projet), budget de 10 min par passage, une heure de pause après un échec. Bouton « Refaire » pour forcer.
+- **Questions et fiches** : `reponse_vers_projet.py` étendu à une question posée sur un projet sans tâche. `POST /resumes/{id}/precision/proposer` renvoie la description réécrite par le modèle rapide SANS rien écrire ; `…/appliquer` écrit le texte accepté (retouchable) dans la description, l'historique et la fiche `.md`, puis relance le résumé (la question suivante arrive).
+- **Page « Résumés »** (barre latérale, `/resumes`) : une carte par projet, l'aperçu de la modification montre en barré ce qui disparaît, en surligné la nouvelle version. Le dashboard ne change pas.
+- Le carnet du projet distinguait mal : toutes les tâches non annulées étaient des « Chantiers en cours » ; les terminées sont maintenant « Chantiers terminés » (le résumé du projet 209 croyait qu'il restait neuf chantiers).
+- Limite connue : le modèle pose parfois encore deux questions en une (contre-exemple ajouté à la consigne).
+- Tests : test_resumes.py (393 tests).
+
 ## 🗓 9 décembre 2026 — lot 0 du brief « assistant du matin » : réparer avant d'ajouter
 
 Voir `BRIEF-ASSISTANT.md`. Chaque diagnostic a été vérifié dans le code, les logs et la sauvegarde du 01/12 avant correction.

@@ -16,6 +16,7 @@ export interface UserSettings {
   ollama_model_analysis: string;
   ollama_model_task_generation: string;
   ollama_model_text: string | null;
+  ollama_model_summary: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -26,6 +27,7 @@ export interface UserSettingsUpdate {
   ollama_model_analysis?: string;
   ollama_model_task_generation?: string;
   ollama_model_text?: string | null;
+  ollama_model_summary?: string | null;
 }
 
 /** Flux RSS de la bibliothèque personnelle */

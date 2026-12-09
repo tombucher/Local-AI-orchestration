@@ -20,7 +20,7 @@ import BriefingSettings from '../components/settings/BriefingSettings';
 import ProjectsFolderSettings from '../components/settings/ProjectsFolderSettings';
 
 type ChampModele = 'ollama_model_code' | 'ollama_model_text' | 'ollama_model_ideation'
-  | 'ollama_model_analysis' | 'ollama_model_task_generation';
+  | 'ollama_model_analysis' | 'ollama_model_task_generation' | 'ollama_model_summary';
 
 const USAGES: { champ: ChampModele; titre: string; detail: string }[] = [
   { champ: 'ollama_model_code', titre: 'Code', detail: 'Fichiers générés depuis les tâches de code' },
@@ -28,7 +28,13 @@ const USAGES: { champ: ChampModele; titre: string; detail: string }[] = [
   { champ: 'ollama_model_ideation', titre: 'Discussion', detail: 'Idéation et discussion sur un projet' },
   { champ: 'ollama_model_analysis', titre: 'Analyse', detail: 'Lecture d\'un projet pour en proposer des tâches' },
   { champ: 'ollama_model_task_generation', titre: 'Tâches', detail: 'Rédaction des tâches proposées' },
+  { champ: 'ollama_model_summary', titre: 'Résumés', detail: 'Résumé de chaque projet, relu par l\'assistant' },
 ];
+
+// Réglages facultatifs : vides, ils reprennent un autre modèle
+const SI_VIDE: Partial<Record<ChampModele, string>> = {
+  ollama_model_summary: 'Comme l\'analyse',
+};
 
 const taille = (octets: number) => `${(octets / 1e9).toFixed(1)} Go`;
 
@@ -121,7 +127,9 @@ export const Settings = () => {
                           onChange={(e) => choisir(champ, e.target.value)}
                           className="flex-1 min-w-[14rem] px-3 py-2 border border-ink-line bg-paper text-sm text-ink focus:border-accent focus:outline-none disabled:opacity-50"
                         >
-                          {!actuel && <option value="">— choisir —</option>}
+                          {SI_VIDE[champ]
+                            ? <option value="">{SI_VIDE[champ]}</option>
+                            : !actuel && <option value="">— choisir —</option>}
                           {inconnu && <option value={actuel}>{actuel} (plus installé : repli automatique)</option>}
                           {modeles.map((m) => (
                             <option key={m.name} value={m.name}>{m.name} · {taille(m.size)}</option>
