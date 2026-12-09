@@ -173,6 +173,14 @@ class DailyReviewService:
         et leur génère 2-3 suggestions de tâches pour relancer la machine."""
         from app.models.project import ProjectStatus as ProjectStatusEnum
 
+        # Travail de fond : il ne dispute pas le modèle à une génération en cours
+        # (le 9/12, deux analyses de 5 min sur le modèle principal ont retardé la 568)
+        from app.services.occupation import generation_en_cours
+        en_cours = await generation_en_cours(self.db)
+        if en_cours:
+            logger.info(f"⏸️ Idées de relance reportées : la tâche {en_cours.id} est en génération")
+            return
+
         cutoff = datetime.utcnow() - timedelta(days=self.STAGNATION_DAYS)
         status_by_id = {ps.project_id: ps for ps in project_statuses}
         analyzed = 0
@@ -203,7 +211,10 @@ class DailyReviewService:
 
             ps.is_stagnant = True
             try:
-                analyzer = ProjectAnalyzer(self.db, user_id=user_id)
+                # Modèle rapide : deux ou trois idées, pas une analyse de fond
+                analyzer = ProjectAnalyzer(
+                    self.db, user_id=user_id, model=self.text_generator._FAST_FALLBACK_MODEL
+                )
                 analysis = await analyzer.analyze_project(project.id)
                 ps.suggested_tasks = [
                     {

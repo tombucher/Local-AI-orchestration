@@ -162,7 +162,17 @@ class UnifiedOrchestrator:
         return total
 
     async def _process_auto_tasks(self, batch_size: int) -> int:
-        """Traite automatiquement les tâches READY de type autonome (veille, research, admin)."""
+        """Traite automatiquement les tâches READY de type autonome (veille, research, admin).
+
+        Un seul gros travail à la fois : si une génération tourne (lancée par
+        l'utilisateur, ou une veille du tick précédent), on attend le tick suivant.
+        """
+        from app.services.occupation import generation_en_cours
+        en_cours = await generation_en_cours(self.db)
+        if en_cours:
+            logger.info(f"⏸️ Travail de fond reporté : la tâche {en_cours.id} est en génération")
+            return 0
+
         stmt = (
             select(Task)
             .filter(Task.status == TaskStatus.READY)
@@ -181,6 +191,10 @@ class UnifiedOrchestrator:
 
         processed = 0
         for task in tasks:
+            # Une génération lancée entre deux veilles du lot : la suite attend
+            if processed and (en_cours := await generation_en_cours(self.db)):
+                logger.info(f"⏸️ Suite du lot reportée : la tâche {en_cours.id} est en génération")
+                break
             try:
                 logger.info(f"🤖 Auto-processing task {task.id} ({task.task_type.value}): {task.title}")
                 await self.handle_task(task)
@@ -702,6 +716,10 @@ class UnifiedOrchestrator:
         try:
             # Objectif précis de cette tâche de veille (titre + description)
             task_objective = task.description.strip() if task.description else task.title
+            # Noter 20 articles un par un et les résumer : travail court et
+            # structuré, pour le modèle rapide. Sur le modèle principal, ces
+            # ~15 appels de 20-40 s retardaient les générations lancées à la main.
+            modele_rapide = self.analyzer._FAST_FALLBACK_MODEL
 
             to_analyse = unique_results[:20]
             for index, result in enumerate(to_analyse, start=1):
@@ -720,14 +738,14 @@ class UnifiedOrchestrator:
                         'task_objective': task_objective,
                     },
                     keywords=keywords,
-                    model=model
+                    model=modele_rapide
                 )
 
                 # Sauvegarder si pertinent (score >= 0.5)
                 if analysis['relevance_score'] >= 0.5:
                     ai_summary = await self.analyzer.generate_summary(
                         result.get('description', '')[:2000],
-                        model=model
+                        model=modele_rapide
                     )
 
                     veille_result = VeilleResult(
@@ -1085,6 +1103,8 @@ RULES:
         # Analyse et filtrage
         filtered_count = 0
         deadlines_found = 0
+        # Notation et résumés sur le modèle rapide (voir _handle_veille)
+        modele_rapide = self.analyzer._FAST_FALLBACK_MODEL
         async with WebResearchModule() as research:
             for result in results[:10]:
                 analysis = await self.analyzer.analyze_relevance(
@@ -1095,7 +1115,7 @@ RULES:
                         'type': project.type.value
                     },
                     keywords=keywords,
-                    model=model
+                    model=modele_rapide
                 )
 
                 if analysis['relevance_score'] < 0.7:
@@ -1134,7 +1154,7 @@ RULES:
                     description=result.get('description', ''),
                     ai_summary=await self.analyzer.generate_summary(
                         (page_text or result.get('description', ''))[:2000],
-                        model=model
+                        model=modele_rapide
                     ),
                     relevance_score=analysis['relevance_score'] * 100,
                     key_points=analysis['key_points'],

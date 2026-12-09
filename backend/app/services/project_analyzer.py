@@ -87,12 +87,14 @@ class ProjectAnalyzer:
 
     DEFAULT_MODEL = "mistral:7b-instruct-q4_K_M"
 
-    def __init__(self, db: AsyncSession, user_id: Optional[int] = None):
+    def __init__(self, db: AsyncSession, user_id: Optional[int] = None, model: Optional[str] = None):
         self.db = db
         self.user_id = user_id
         self.client = Client(host='http://host.docker.internal:11434')
-        self.model = self.DEFAULT_MODEL
-        self._model_loaded = False
+        self.model = model or self.DEFAULT_MODEL
+        # Modèle imposé (travail de fond sur le modèle rapide) : la préférence
+        # de l'utilisateur ne doit pas le remplacer
+        self._model_loaded = model is not None
 
     async def _chat(self, messages: list, options: dict) -> str:
         """Appel Ollama dans un thread (ne bloque pas l'event loop) avec le
