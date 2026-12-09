@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bug, ClipboardCopy, Download, Eye, EyeOff, FileCode2, FileText, Package, RefreshCw, Rss } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
-import { assemblerApercu, MARQUE_SONDE, preparerApercu, type MessageConsole } from '../../utils/apercu';
+import { assemblerApercu, MARQUE_SONDE, pageInutilisable, preparerApercu, type MessageConsole } from '../../utils/apercu';
 
 interface CodeFile {
   path: string;
@@ -93,8 +93,24 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
     charger();
   }, [charger]);
 
-  // Page d'entrée, ou page de secours quand le projet n'a pas de HTML
-  const pageApercu = useMemo(() => (data ? preparerApercu(data.entry, data.code) : null), [data]);
+  // La page d'entrée peut être inutilisable : projet « Catalogue », index.html
+  // était la page de la tâche « Test et débogage », coupée en plein script et
+  // sans le #viz-canvas que cherche app.js. On passe alors sur la page minimale.
+  const raisonPage = useMemo(() => {
+    const page = data?.entry ? data.code.find((f) => f.path === data.entry) : undefined;
+    return page ? pageInutilisable(page.content, data!.code.filter((f) => /\.(m?js)$/.test(f.path))) : null;
+  }, [data]);
+  // null : choix automatique ; true / false : choix de l'utilisateur
+  const [choixPageMinimale, setPageMinimale] = useState<boolean | null>(null);
+  const pageMinimale = choixPageMinimale ?? raisonPage !== null;
+
+  // Page d'entrée, ou page de secours quand le projet n'a pas de HTML (ou une page inutilisable)
+  const pageApercu = useMemo(() => {
+    if (!data) return null;
+    return pageMinimale && data.entry
+      ? preparerApercu(null, data.code.filter((f) => !/\.html?$/i.test(f.path)))
+      : preparerApercu(data.entry, data.code);
+  }, [data, pageMinimale]);
   const srcDoc = useMemo(
     () => (pageApercu && apercu ? assemblerApercu(pageApercu.entry, pageApercu.files) : ''),
     [pageApercu, apercu],
@@ -122,7 +138,9 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
     if (!data) return;
     const lignes = [
       `Diagnostic — projet ${projectId}`,
-      `Page d'entrée : ${data.entry ?? 'aucune (pas de page HTML)'}`,
+      `Page d'entrée : ${data.entry ?? 'aucune (pas de page HTML)'}`
+        + (raisonPage ? ` — ${raisonPage}` : '')
+        + (data.entry && pageMinimale ? ' (aperçu sur une page minimale)' : ''),
       '',
       'Fichiers :',
       ...data.code.map(
@@ -252,8 +270,21 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
 
       {apercu && pageApercu && (
         <div className="border border-ink-line mb-4">
-          <div className="px-3 py-1.5 border-b border-ink-line bg-paper-warm text-xs text-ink-faint">
-            {pageApercu.secours ? "Pas de page HTML dans le projet : page minimale qui charge ses styles et scripts" : `${pageApercu.entry} — aperçu isolé : le site n'a accès ni à l'orchestrateur ni à tes données`}
+          <div className="flex items-center justify-between px-3 py-1.5 border-b border-ink-line bg-paper-warm text-xs text-ink-faint">
+            <span>
+              {!pageApercu.secours
+                ? `${pageApercu.entry} — aperçu isolé : le site n'a accès ni à l'orchestrateur ni à tes données`
+                : !data?.entry
+                  ? 'Pas de page HTML dans le projet : page minimale qui charge ses styles et scripts'
+                  : raisonPage && choixPageMinimale === null
+                    ? `${data.entry} ${raisonPage} : page minimale qui charge les styles et scripts`
+                    : 'Page minimale qui charge les styles et scripts du projet'}
+            </span>
+            {data?.entry && (
+              <button onClick={() => setPageMinimale(!pageMinimale)} className="ml-3 hover:text-accent">
+                {pageMinimale ? `Ouvrir ${data.entry}` : 'Page minimale'}
+              </button>
+            )}
           </div>
           {/* allow-scripts sans allow-same-origin : le code généré reste dans sa boîte */}
           <iframe
@@ -313,6 +344,7 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
             )}
             <p className="mt-1 text-xs text-ink-faint">
               Page d'entrée de l'aperçu : {data.entry ?? 'aucune — ce projet ne contient pas de page HTML'}
+              {raisonPage && <span className="text-warning"> — {raisonPage}, l'aperçu s'ouvre sur une page minimale</span>}
             </p>
           </div>
 
