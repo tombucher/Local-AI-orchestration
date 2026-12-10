@@ -12,6 +12,7 @@ export interface JourneeAssistant {
   temps_libre_min: number;
   envie: string | null;
   contraintes: string[];
+  lue_par_le_modele: boolean;
 }
 
 export interface PropositionAssistant {
@@ -39,6 +40,7 @@ export interface Aujourdhui {
   bilan_a_faire: PropositionAssistant | null;
   fin: string | null;
   correction: number;
+  modele_disponible: boolean;
 }
 
 export interface ReponseRetenue {

@@ -53,6 +53,13 @@ def sans_ollama(monkeypatch):
     monkeypatch.setattr(assistant, "modele_du_choix", modele)
 
 
+@pytest.fixture(autouse=True)
+def ollama_allume(monkeypatch):
+    async def oui():
+        return True
+    monkeypatch.setattr(assistant, "modele_joignable", oui)
+
+
 @pytest.fixture
 def faux(monkeypatch):
     client = ClientFactice()
@@ -296,3 +303,21 @@ async def test_la_proposition_d_un_autre_compte_est_introuvable(client, auth_hea
     assert r.status_code == 404
     r = await client.post("/api/v1/assistant/proposer", headers={"Authorization": f"Bearer {jeton}"}, json={})
     assert r.status_code == 409
+
+
+def test_une_echeance_passee_est_dite_en_retard():
+    passee = {"echeance": datetime(2026, 10, 5, tzinfo=timezone.utc), "jours_sans_activite": 3}
+    assert assistant.raison_de_repli(passee) == "Une tâche est en retard depuis le 05/10."
+    assert assistant.libelle_echeance(passee["echeance"]) == "en retard depuis le 05/10"
+
+
+@pytest.mark.asyncio
+async def test_sans_ollama_l_assistant_le_dit(client, auth_headers, faux, monkeypatch):
+    async def non():
+        return False
+    monkeypatch.setattr(assistant, "modele_joignable", non)
+    faux.reponses.append(ConnectionError("Failed to connect to Ollama"))
+    etat = (await client.post("/api/v1/assistant/journee", headers=auth_headers,
+                              json={"texte": "Cours de 11 h à 18 h, train à 18 h 27.", "horizon": "jour"})).json()
+    assert etat["modele_disponible"] is False
+    assert etat["journee"]["lue_par_le_modele"] is False

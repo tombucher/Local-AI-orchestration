@@ -119,6 +119,11 @@ const Journee = ({ etat, onChange }: { etat: Aujourdhui; onChange: (a: Aujourdhu
   const valeurs = [...new Set([...TEMPS, j.temps_libre_min])].sort((a, b) => a - b);
   return (
     <div className="text-ink">
+      {!j.lue_par_le_modele && (
+        <p className="text-sm text-warning mb-1">
+          Je n'ai pas pu lire ta journée (le modèle ne répondait pas) : ce temps est une estimation par défaut, corrige-le ou clique sur « modifier » pour la relire.
+        </p>
+      )}
       {j.pris.length > 0 && <p className="text-sm text-ink-soft">Pris : {j.pris.join(' · ')}</p>}
       {j.organisation && <p className="text-sm text-ink-soft">{j.organisation}</p>}
       <p className="mt-1 flex flex-wrap items-center gap-2">
@@ -185,6 +190,7 @@ const Proposition = ({ p, onReponse }: { p: PropositionAssistant; onReponse: (r:
         <Link to={`/projects/${p.project_id}`} className="hover:text-accent">{p.projet}</Link>
       </h3>
       {p.raison && <p className="mt-2 text-ink">{p.raison}</p>}
+      {p.source === 'regle' && <p className="mt-1 text-xs text-ink-faint">Choisi sans le modèle, par une règle simple (échéance, puis projet oublié).</p>}
       {p.geste && <p className="mt-3 text-ink-soft"><span className="text-ink-faint">Le geste : </span>{p.geste}</p>}
       <Pastilles p={p} />
       <div className="mt-4 flex flex-wrap gap-2">
@@ -294,6 +300,12 @@ export const TaJournee = () => {
   return (
     <section className="mt-12">
       <p className="kicker mb-3">Ta journée</p>
+      {!etat.modele_disponible && (
+        <p className="mb-4 border border-warning px-3 py-2 text-sm text-warning">
+          Le modèle local ne répond pas : Ollama est sans doute éteint. Lance <code>atelier.command</code> (ou l'app Ollama) puis recharge la page.
+          Sans lui, je ne peux ni lire ta journée ni choisir avec toi.
+        </p>
+      )}
       {etat.bilan_a_faire && <BilanDuSoir p={etat.bilan_a_faire} onFait={appliquer} />}
       <Journee key={`journee-${j?.id ?? 0}`} etat={etat} onChange={appliquer} />
       {j && etat.acceptee && <CestParti p={etat.acceptee} />}

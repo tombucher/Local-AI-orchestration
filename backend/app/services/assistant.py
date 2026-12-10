@@ -76,6 +76,26 @@ async def _structure(prompt: str, schema: dict, model: str, sortie: int, libelle
     return _decoder(reponse["message"].get("content") or "")
 
 
+async def modele_joignable() -> bool:
+    """Ollama répond-il ? Sans lui, l'assistant ne lit rien : il doit le dire,
+    pas se rabattre en silence (10/12 : Ollama éteint, 6 h « libres » affichées
+    pour une journée pleine)."""
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=2) as client:
+            return (await client.get(f"{settings.OLLAMA_HOST.rstrip('/')}/api/version")).status_code == 200
+    except Exception:
+        return False
+
+
+def en_retard(echeance: Optional[datetime], now: Optional[datetime] = None) -> bool:
+    return echeance is not None and echeance < (now or datetime.now(timezone.utc))
+
+
+def libelle_echeance(echeance: datetime) -> str:
+    return f"en retard depuis le {echeance:%d/%m}" if en_retard(echeance) else f"échéance le {echeance:%d/%m}"
+
+
 def modele_rapide() -> str:
     return resolve_model(settings.OLLAMA_MODEL_PROMPT, "rapide")
 
@@ -339,7 +359,7 @@ def prompt_choix(liste: List[Dict], journee: JourneeAssistant, facteur: float,
         lignes.append(f"  prochain geste : {r.get('prochain_geste', '')} "
                       f"(~{duree_corrigee(r.get('duree'), facteur)} min, {'l IA peut le faire' if r.get('qui') == 'ia' else 'pour toi'})")
         lignes.append(f"  sans activité depuis {c['jours_sans_activite']} jours"
-                      + (f" ; échéance le {c['echeance']:%d/%m}" if c["echeance"] else ""))
+                      + (f" ; {libelle_echeance(c['echeance'])}" if c["echeance"] else ""))
         blocs.append("\n".join(lignes))
     analyse = journee.analyse or {}
     contraintes = journee.contraintes or []
@@ -388,6 +408,8 @@ def _entree(c: Dict, raison: str, source: str) -> Dict:
 
 
 def raison_de_repli(c: Dict) -> str:
+    if c["echeance"] and en_retard(c["echeance"]):
+        return f"Une tâche est en retard depuis le {c['echeance']:%d/%m}."
     if c["echeance"]:
         return f"Une échéance arrive le {c['echeance']:%d/%m}."
     if c["jours_sans_activite"] >= 14:

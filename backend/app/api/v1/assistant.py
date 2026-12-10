@@ -29,6 +29,7 @@ class Journee(BaseModel):
     temps_libre_min: int
     envie: Optional[str]
     contraintes: List[str]
+    lue_par_le_modele: bool   # faux : texte écrit mais modèle indisponible, temps par défaut
 
 
 class Proposition(BaseModel):
@@ -56,6 +57,7 @@ class Aujourdhui(BaseModel):
     bilan_a_faire: Optional[Proposition]
     fin: Optional[str]
     correction: float
+    modele_disponible: bool
 
 
 class EntreeJournee(BaseModel):
@@ -99,7 +101,8 @@ def _journee(j: JourneeAssistant) -> Journee:
     analyse = j.analyse or {}
     return Journee(id=j.id, jour=j.jour, horizon=j.horizon, texte=j.texte, pris=analyse.get("pris") or [],
                    organisation=analyse.get("organisation") or "", temps_libre_min=j.temps_libre_min,
-                   envie=j.envie, contraintes=j.contraintes or [])
+                   envie=j.envie, contraintes=j.contraintes or [],
+                   lue_par_le_modele=not j.texte or analyse.get("mode") == "modele")
 
 
 async def _proposition(db: AsyncSession, p: Optional[PropositionAssistant], facteur: float) -> Optional[Proposition]:
@@ -118,9 +121,10 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
     facteur = await assistant.correction(db, user_id)
     journee = await assistant.journee_du_jour(db, user_id)
     bilan = await assistant.bilan_a_faire(db, user_id)
+    disponible = await assistant.modele_joignable()
     if journee is None:
         return Aujourdhui(journee=None, proposition=None, acceptee=None, fin=None, correction=facteur,
-                          bilan_a_faire=await _proposition(db, bilan, facteur))
+                          bilan_a_faire=await _proposition(db, bilan, facteur), modele_disponible=disponible)
     return Aujourdhui(
         journee=_journee(journee),
         proposition=await _proposition(db, await assistant.en_attente(db, journee), facteur),
@@ -128,6 +132,7 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
         bilan_a_faire=await _proposition(db, bilan, facteur),
         fin=await assistant.fin_du_jour(db, journee),
         correction=facteur,
+        modele_disponible=disponible,
     )
 
 

@@ -8,6 +8,11 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 10 décembre 2026 — premier essai de Tom : Ollama éteint, et l'envie d'une vraie conversation
+
+- Premier matin : Ollama était éteint. L'assistant s'est rabattu sans rien dire : 6 h « libres » pour une journée pleine (cours de 11 h 45 à 18 h, train, conseil municipal), et un projet choisi par la règle avec « une échéance arrive le 05/10 », une date passée. Désormais, `GET /assistant/aujourdhui` dit si le modèle répond (`modele_joignable`). La page affiche un avertissement, signale une journée qui n'a pas pu être lue et une proposition choisie sans le modèle. Une échéance passée est dite « en retard ».
+- Retour de Tom : il attendait une discussion, avec des questions moins normées, et un assistant qui propose d'agir lui-même (« j'avance sur X, tu auras 30 min pour vérifier »). Proposition de mode conversation en attente de son accord.
+
 ## 🗓 9 décembre 2026 — lot 2, étape 2 : ta journée et UN projet
 
 Page Assistant, sous le café (`services/assistant.py`, `api/v1/assistant.py`, `components/assistant/TaJournee.tsx` ; migration `add_assistant` : `assistant_journees`, `assistant_propositions`).
