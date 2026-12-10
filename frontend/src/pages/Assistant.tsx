@@ -175,7 +175,7 @@ export const Assistant = () => {
   }, []);
 
   useEffect(() => {
-    charger().then((c) => c && c.trouvailles.length > 0 ? chargerIdees() : setIdees([]));
+    charger().then((c) => c && (c.trouvailles.length > 0 || c.pour_tes_projets.length > 0) ? chargerIdees() : setIdees([]));
   }, [charger, chargerIdees]);
 
   // Une veille du jour se prépare : on relit toutes les 15 secondes
@@ -223,7 +223,7 @@ export const Assistant = () => {
               <section>
                 <p className="kicker mb-2">Ce matin</p>
                 {cafe.veilles_du_jour.length === 0 ? (
-                  <p className="text-ink-soft">Pas de veille au café le {JOURS[cafe.jour]}.</p>
+                  cafe.pour_tes_projets.length === 0 && <p className="text-ink-soft">Pas de veille au café le {JOURS[cafe.jour]}.</p>
                 ) : (
                   <>
                     <p className="text-sm text-ink-soft mb-3">
@@ -257,7 +257,32 @@ export const Assistant = () => {
                 )}
               </section>
 
-              {cafe.trouvailles.length > 0 && (
+              {cafe.pour_tes_projets.length > 0 && (
+                <section className="mt-8">
+                  <p className="kicker mb-2">Pour tes projets</p>
+                  <ul className="divide-y divide-ink-line border-y border-ink-line">
+                    {cafe.pour_tes_projets.map((t) => (
+                      <li key={t.id} className="py-3 flex gap-3">
+                        {t.image && <img src={t.image} alt="" loading="lazy" className="w-16 h-16 object-cover shrink-0 border border-ink-line" />}
+                        <div className="min-w-0">
+                          <p className="text-xs text-ink-faint">
+                            <Link to={`/projects/${t.project_id}`} className="hover:text-accent">{t.projet}</Link>
+                            {t.jours_sans_activite >= 14 && <> · en sommeil depuis {t.jours_sans_activite} jours</>}
+                          </p>
+                          {t.url ? (
+                            <a href={t.url} target="_blank" rel="noreferrer" className="text-ink hover:text-accent inline-flex items-center gap-1">
+                              {t.titre} <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : <span className="text-ink">{t.titre}</span>}
+                          {t.resume && <p className="text-sm text-ink-soft mt-0.5">{court(t.resume)}</p>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {(cafe.trouvailles.length > 0 || cafe.pour_tes_projets.length > 0) && (
                 <section className="mt-8">
                   <p className="kicker mb-2 flex items-center gap-1.5"><Lightbulb className="w-3.5 h-3.5" /> Idées pour la journée</p>
                   {idees === null ? (

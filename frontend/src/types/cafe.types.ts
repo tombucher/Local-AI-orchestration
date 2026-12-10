@@ -30,11 +30,19 @@ export interface Trouvaille {
   pertinence: number;
 }
 
+/** Une trouvaille de la veille d'un projet, remontée au café */
+export interface TrouvailleDeProjet extends Trouvaille {
+  project_id: number;
+  projet: string;
+  jours_sans_activite: number;
+}
+
 export interface Cafe {
   jour: number;
   date: string;
   veilles_du_jour: VeilleCafe[];
   trouvailles: Trouvaille[];
+  pour_tes_projets: TrouvailleDeProjet[];
   veilles: VeilleCafe[];
   modeles: ModeleCafe[];
 }

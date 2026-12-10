@@ -203,3 +203,76 @@ async def test_le_cafe_n_est_pas_un_projet_a_resumer(client, auth_headers, db_se
     assert cafe.NOM_PROJET not in [p.name for p in projets]
     r = await client.get("/api/v1/resumes", headers=auth_headers)
     assert cafe.NOM_PROJET not in [p["name"] for p in r.json()]
+
+
+# ------------------------------------------- les veilles des projets au café --
+
+@pytest.mark.asyncio
+async def test_les_veilles_des_projets_remontent_au_cafe(client, auth_headers, db_session):
+    from datetime import timedelta
+    from app.models.project import ProjectStatus
+    from app.models.task import Task, TaskStatus, TaskType
+    from app.models.veille_result import VeilleResultStatus
+    from app.models.veille_topic import VeilleScope
+
+    async def projet(nom, statut):
+        r = await client.post("/api/v1/projects/", json={"name": nom, "type": "personal"}, headers=auth_headers)
+        p = await db_session.get(Project, r.json()["id"])
+        p.status = statut
+        return p
+    bulletin = await projet("Bulletin", ProjectStatus.DORMANT)
+    site = await projet("Site", ProjectStatus.ACTIVE)
+    archive = await projet("Vieux", ProjectStatus.ARCHIVED)
+    # le Site a bougé hier ; le Bulletin dort depuis 60 jours
+    maintenant = datetime.now(timezone.utc)
+    il_y_a_60_j = maintenant - timedelta(days=60)
+    bulletin.created_at = bulletin.updated_at = il_y_a_60_j
+    db_session.add(Task(project_id=site.id, title="x", task_type=TaskType.RESEARCH, status=TaskStatus.CREATED))
+    veilles = {}
+    for p in (bulletin, site, archive):
+        v = VeilleTopic(project_id=p.id, name=f"Veille {p.name}", scope=VeilleScope.NEWS, keywords=["a"])
+        db_session.add(v)
+        await db_session.flush()
+        veilles[p.name] = v.id
+    await db_session.commit()
+    # (la date d'activité est relue après le commit, qui touche updated_at)
+    bulletin.updated_at = il_y_a_60_j
+    await db_session.commit()
+
+    def trouvaille(veille, titre, score, jours=0, statut=VeilleResultStatus.NEW):
+        db_session.add(VeilleResult(topic_id=veilles[veille], result_type=VeilleResultType.TECH_ARTICLE, title=titre,
+                                    relevance_score=score, status=statut, url="https://exemple.org/" + titre.lower().replace(" ", "-"),
+                                    found_at=maintenant - timedelta(days=jours)))
+    trouvaille("Bulletin", "Appel imprimeurs", 90)
+    trouvaille("Bulletin", "Papier recyclé", 80)
+    trouvaille("Bulletin", "Troisième du bulletin", 75)      # au-delà de 2 par projet
+    trouvaille("Bulletin", "Trop vieux", 99, jours=5)          # hors de la fenêtre de 3 jours
+    trouvaille("Bulletin", "Écartée", 99, statut=VeilleResultStatus.DISMISSED)
+    trouvaille("Site", "Accessibilité", 70)
+    trouvaille("Site", "Bruit", 40)                            # sous le seuil
+    trouvaille("Vieux", "Projet archivé", 99)
+    await db_session.commit()
+
+    r = await client.get("/api/v1/cafe", headers=auth_headers)
+    pour = [(t["projet"], t["titre"], t["jours_sans_activite"] >= 59) for t in r.json()["pour_tes_projets"]]
+    assert pour == [("Bulletin", "Appel imprimeurs", True), ("Bulletin", "Papier recyclé", True), ("Site", "Accessibilité", False)]
+
+    # les idées du jour en tiennent compte, même sans veille du café aujourd'hui
+    class Faux:
+        def __init__(self):
+            self.prompt = ""
+
+        def chat(self, **kwargs):
+            self.prompt = kwargs["messages"][0]["content"]
+            return {"message": {"content": json.dumps({"idees": [
+                {"texte": "Répondre à l'appel des imprimeurs.", "projet_id": bulletin.id}]})}}
+    faux = Faux()
+    import app.services.cafe as module
+    ancien = module.Client
+    module.Client = lambda host=None: faux
+    try:
+        idees = (await client.get("/api/v1/cafe/idees", headers=auth_headers)).json()
+    finally:
+        module.Client = ancien
+    assert "trouvé par la veille du projet" in faux.prompt and "Bulletin" in faux.prompt
+    assert idees == [{"texte": "Répondre à l'appel des imprimeurs.", "projet_id": bulletin.id, "projet": "Bulletin"}]

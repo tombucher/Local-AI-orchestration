@@ -56,11 +56,17 @@ export const Conversation = () => {
         <h1 className="font-display text-xl text-ink">Atelier</h1>
         <span className="text-xs text-ink-faint first-letter:uppercase">{aujourdhui}</span>
       </header>
-      {cafe && cafe.trouvailles.length > 0 && (
+      {cafe && (cafe.trouvailles.length > 0 || cafe.pour_tes_projets.length > 0) && (
         <Link to="/assistant" className="mb-4 flex items-center gap-2 text-sm text-ink-soft hover:text-accent">
-          <Coffee className="w-4 h-4" />
-          Le café : {cafe.trouvailles.length} trouvaille{cafe.trouvailles.length > 1 ? 's' : ''}
-          {cafe.veilles_du_jour.length > 0 && ` (${cafe.veilles_du_jour.map((v) => v.nom).join(', ')})`}
+          <Coffee className="w-4 h-4 shrink-0" />
+          <span>
+            Le café :{' '}
+            {[
+              cafe.trouvailles.length > 0 && `${cafe.trouvailles.length} trouvaille${cafe.trouvailles.length > 1 ? 's' : ''}`,
+              cafe.pour_tes_projets.length > 0 &&
+                `pour ${[...new Set(cafe.pour_tes_projets.map((t) => t.projet))].join(', ')}`,
+            ].filter(Boolean).join(' · ')}
+          </span>
         </Link>
       )}
       <TaJournee key={version} compact />

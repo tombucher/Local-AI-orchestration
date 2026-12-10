@@ -59,11 +59,18 @@ class Trouvaille(BaseModel):
     pertinence: float
 
 
+class TrouvailleDeProjet(Trouvaille):
+    project_id: int
+    projet: str
+    jours_sans_activite: int
+
+
 class Cafe(BaseModel):
     jour: int
     date: str
     veilles_du_jour: List[VeilleCafe]
     trouvailles: List[Trouvaille]
+    pour_tes_projets: List[TrouvailleDeProjet] = []
     veilles: List[VeilleCafe]
     modeles: List[ModeleCafe]
 
@@ -132,7 +139,15 @@ async def lire(current_user: User = Depends(get_current_user), db: AsyncSession 
     noms = {v.id: v.name for v in veilles}
     resultats = await cafe.trouvailles(db, du_jour)
     actifs = {cafe.modele_de(v) for v in veilles if v.enabled}
+    des_projets = await cafe.pour_les_projets(db, current_user.id)
     return Cafe(
+        pour_tes_projets=[TrouvailleDeProjet(
+            id=d["resultat"].id, titre=d["resultat"].title, url=d["resultat"].url,
+            resume=d["resultat"].ai_summary or d["resultat"].description,
+            image=d["resultat"].thumbnail_url or d["resultat"].image_url, veille="",
+            pertinence=d["resultat"].relevance_score, project_id=d["projet"].id, projet=d["projet"].name,
+            jours_sans_activite=d["jours_sans_activite"],
+        ) for d in des_projets],
         jour=aujourd_hui.weekday(), date=_date_lisible(aujourd_hui),
         veilles_du_jour=[_veille(v, preparees) for v in du_jour],
         trouvailles=[Trouvaille(
@@ -151,9 +166,14 @@ async def idees(current_user: User = Depends(get_current_user), db: AsyncSession
     aujourd_hui = cafe.jour_du_cafe()
     veilles = cafe.du_jour(await cafe.veilles_du_cafe(db, current_user.id), aujourd_hui)
     resultats = await cafe.trouvailles(db, veilles)
+    des_projets = await cafe.pour_les_projets(db, current_user.id)
+    pour = {d["resultat"].id: d["projet"] for d in des_projets}
     projets = await _projets_de_travail(db, current_user.id)
+    # Un projet en sommeil dont la veille a trouvé quelque chose peut être nommé
+    projets += [p for p in {d["projet"].id: d["projet"] for d in des_projets}.values() if p not in projets]
     noms = {p.id: p.name for p in projets}
-    sortie = await cafe.idees_du_jour(db, current_user.id, resultats, projets, aujourd_hui)
+    sortie = await cafe.idees_du_jour(db, current_user.id, resultats + [d["resultat"] for d in des_projets],
+                                      projets, aujourd_hui, pour=pour)
     return [Idee(texte=i["texte"], projet_id=i.get("projet_id"), projet=noms.get(i.get("projet_id")))
             for i in sortie]
 

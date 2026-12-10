@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from ollama import Client
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -41,6 +41,13 @@ HEURE_DU_PASSAGE = time(18, 0)   # la veille au soir, heure de Paris
 MAX_TROUVAILLES = 8
 FENETRE_JOURS = 6                # trouvailles de la dernière semaine au plus
 MAX_IDEES = 3
+# Les veilles des projets au café (10/12 : elles travaillaient en silence,
+# rien ne remontait le matin, et 16 projets sur 22 dormaient depuis 30 jours)
+FENETRE_PROJETS_JOURS = 3
+MAX_POUR_PROJETS = 6
+PAR_PROJET = 2
+PERTINENCE_PROJETS = 60
+STATUTS_DES_PROJETS = (ProjectStatus.ACTIVE, ProjectStatus.PLANNING, ProjectStatus.DORMANT)
 NOM_PROJET = "Le café"
 DESCRIPTION_PROJET = (
     "Revue du matin d'un créateur en art numérique, design graphique et "
@@ -266,6 +273,47 @@ async def trouvailles(db: AsyncSession, veilles: List[VeilleTopic],
     )).scalars().all())
 
 
+async def pour_les_projets(db: AsyncSession, user_id: int, now: Optional[datetime] = None) -> List[Dict]:
+    """Les nouvelles trouvailles des veilles de ses projets (3 derniers jours),
+    2 par projet au plus, 6 en tout, avec depuis quand le projet dort."""
+    now = now or datetime.now(timezone.utc)
+    lignes = (await db.execute(
+        select(VeilleResult, Project)
+        .join(VeilleTopic, VeilleTopic.id == VeilleResult.topic_id)
+        .join(Project, Project.id == VeilleTopic.project_id)
+        .where(
+            Project.user_id == user_id, Project.status.in_(STATUTS_DES_PROJETS),
+            VeilleTopic.cafe_jour.is_(None),
+            VeilleResult.found_at >= now - timedelta(days=FENETRE_PROJETS_JOURS),
+            VeilleResult.status != VeilleResultStatus.DISMISSED,
+            VeilleResult.relevance_score >= PERTINENCE_PROJETS,
+        )
+        .order_by(VeilleResult.relevance_score.desc(), VeilleResult.found_at.desc())
+        .limit(80)
+    )).unique().all()
+    choisis, par_projet = [], {}
+    for resultat, projet in lignes:
+        if est_projet_du_cafe(projet) or par_projet.get(projet.id, 0) >= PAR_PROJET:
+            continue
+        par_projet[projet.id] = par_projet.get(projet.id, 0) + 1
+        choisis.append((resultat, projet))
+        if len(choisis) >= MAX_POUR_PROJETS:
+            break
+    if not choisis:
+        return []
+    ids = list({p.id for _, p in choisis})
+    activite = dict((await db.execute(
+        select(Task.project_id, func.max(func.greatest(Task.created_at, func.coalesce(Task.completed_at, Task.created_at))))
+        .where(Task.project_id.in_(ids)).group_by(Task.project_id)
+    )).all())
+    sortie = []
+    for resultat, projet in choisis:
+        derniere = max(d for d in (activite.get(projet.id), projet.updated_at, projet.created_at) if d is not None)
+        sortie.append({"resultat": resultat, "projet": projet,
+                       "jours_sans_activite": max(0, (now - derniere).days)})
+    return sortie
+
+
 def du_jour(veilles: List[VeilleTopic], aujourd_hui: date) -> List[VeilleTopic]:
     return [v for v in veilles if v.enabled and v.cafe_jour == aujourd_hui.weekday()]
 
@@ -301,8 +349,12 @@ def empreinte_trouvailles(resultats: List[VeilleResult]) -> str:
     return hashlib.sha256(",".join(str(r.id) for r in resultats).encode()).hexdigest()
 
 
-def prompt_idees(resultats: List[VeilleResult], projets: List[Project]) -> str:
-    lignes = [f"- {r.title} — {(r.ai_summary or r.description or '')[:240]}" for r in resultats]
+def prompt_idees(resultats: List[VeilleResult], projets: List[Project],
+                 pour: Optional[Dict[int, Project]] = None) -> str:
+    pour = pour or {}
+    lignes = [f"- {r.title} — {(r.ai_summary or r.description or '')[:240]}"
+              + (f" (trouvé par la veille du projet #{pour[r.id].id} {pour[r.id].name})" if r.id in pour else "")
+              for r in resultats]
     liste_projets = [f"- #{p.id} {p.name}" for p in projets]
     return f"""Tu prépares le café du matin d'un créateur (art numérique, design graphique, technologie).
 
@@ -315,13 +367,14 @@ SES PROJETS EN COURS :
 Propose de 1 à {MAX_IDEES} idées pour sa journée, tirées des trouvailles :
 - chaque idée est une phrase concrète, faisable dans la journée (lire, noter, essayer, répondre à un appel) ;
 - si une idée nourrit un de ses projets, donne son id dans projet_id (uniquement un id de la liste), sinon null ;
+- une trouvaille de la veille d'un projet est souvent l'occasion de le relancer par un petit geste : profites-en ;
 - n'invente rien qui ne soit pas dans les trouvailles ; mieux vaut une seule bonne idée que trois faibles ;
 - tutoie-le, en français."""
 
 
 async def idees_du_jour(db: AsyncSession, user_id: int, resultats: List[VeilleResult],
                         projets: List[Project], aujourd_hui: date,
-                        client: Optional[Client] = None) -> List[Dict]:
+                        client: Optional[Client] = None, pour: Optional[Dict[int, Project]] = None) -> List[Dict]:
     """1 à 3 idées, écrites une fois par jour et refaites seulement si les
     trouvailles changent. Le modèle rapide suffit : c'est un café, pas un rapport."""
     if not resultats:
@@ -335,7 +388,7 @@ async def idees_du_jour(db: AsyncSession, user_id: int, resultats: List[VeilleRe
 
     model = resolve_model(settings.OLLAMA_MODEL_PROMPT, "rapide")
     client = client or Client(host=settings.OLLAMA_HOST)
-    messages = [{"role": "user", "content": prompt_idees(resultats, projets)}]
+    messages = [{"role": "user", "content": prompt_idees(resultats, projets, pour)}]
     options = {"temperature": 0.4, **llm_limits(model, messages_tokens(messages), 600)}
     try:
         reponse = await asyncio.to_thread(

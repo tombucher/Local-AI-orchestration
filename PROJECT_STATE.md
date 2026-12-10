@@ -8,6 +8,14 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 10 décembre 2026 — le café relié aux projets
+
+Constat : le café ne montrait que ses 3 veilles (une par jour : rien le jeudi), tandis que les 19 veilles des projets travaillaient en silence ; 16 projets actifs sur 22 sans activité depuis 30 jours.
+- `cafe.pour_les_projets` : les nouvelles trouvailles des veilles de projets (3 derniers jours, pertinence ≥ 60, 2 par projet, 6 en tout ; projets actifs, en préparation ou en sommeil, pas archivés), avec depuis combien de jours le projet n'a pas bougé.
+- Le café (`GET /cafe` → `pour_tes_projets`) les montre sous « Pour tes projets » ; la fenêtre de la barre des menus les signale (« Le café : pour X, Y »).
+- Les idées du jour les lisent aussi (donc des idées même sans veille du café ce jour-là) et peuvent nommer un projet en sommeil.
+- La conversation les voit (« pour le projet #… , sans activité depuis N j », avec le lien) : consigne de réveiller un projet endormi par une action_ia rattachée à ce projet, qui part de la trouvaille. La tâche préparée atterrit alors dans le projet, pas dans « Le café ».
+
 ## 🗓 10 décembre 2026 — lot 3 : l'app « Atelier » dans la barre des menus
 
 Tom : « l'orchestrateur tourne en arrière-plan, ça devient mon back, mais mon front est une simple conversation ».
