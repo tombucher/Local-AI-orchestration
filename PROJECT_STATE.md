@@ -8,6 +8,15 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 10 décembre 2026 — l'assistant lit le calendrier du Mac, puis demande
+
+Tom : « avant tout il faut checker le calendrier puis me demander » ; il n'y note pas tout (ni cours, ni train, ni conseil).
+- **Le pont** `mac/calendrier/` : un petit serveur Swift (EventKit) lancé par `atelier.command`, à l'écoute sur 127.0.0.1:8765 seulement, protégé par `CALENDRIER_TOKEN` (créé dans `.env` par atelier.command). Il lit les événements du jour, tous calendriers, et n'écrit que dans un calendrier à part « Atelier » (créé au besoin, iCloud si possible). Il ne modifie ni ne supprime rien. Au premier lancement, macOS demande l'accès (attribué à Terminal).
+- **L'assistant** (`services/calendrier.py`) : l'ouverture dit ce qu'il a lu (« Dans ton calendrier aujourd'hui : … Il y a autre chose ? » ou « ton calendrier est vide ») et fait partie du fil. Ce qui est pris = le calendrier + ce que Tom raconte, sans doublon ; le code calcule le temps libre. Ce qu'il raconte et qui manque au calendrier est proposé : « Je l'inscris dans ton calendrier ? » → Inscrire / Non (jamais reproposé ensuite).
+- Sans jeton ou pont éteint, tout marche comme avant ; une ligne discrète dit ce qui manque (accès à accorder, pont à relancer).
+- Piège : les Command Line Tools installés ont un bug connu (deux module maps « SwiftBridging ») ; `lancer.sh` compile en masquant le doublon par un overlay, sans sudo.
+- 427 tests (le vrai Calendrier n'est jamais appelé par les tests).
+
 ## 🗓 10 décembre 2026 — l'assistant devient une conversation
 
 Le formulaire « ta journée » (texte → horizon → envie → proposition) est remplacé par un fil de discussion (`services/assistant_conversation.py`, `POST /assistant/parler`, colonne `assistant_journees.fil`, migration `add_assistant_fil`).

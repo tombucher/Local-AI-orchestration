@@ -102,3 +102,11 @@ async def auth_headers(client: AsyncClient) -> dict:
     })
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture(autouse=True)
+def sans_calendrier_du_mac(monkeypatch):
+    """Les tests ne parlent jamais au vrai Calendrier du Mac, même si .env
+    contient CALENDRIER_TOKEN : ceux qui en ont besoin le simulent."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "CALENDRIER_TOKEN", "")

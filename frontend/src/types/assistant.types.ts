@@ -41,6 +41,20 @@ export interface MessageAssistant {
   action: PropositionAssistant | null;
 }
 
+export interface CreneauAInscrire {
+  jour: string;
+  date: string | null;
+  debut: string;
+  fin: string;
+  quoi: string;
+}
+
+/** Le pont avec l'app Calendrier du Mac (mac/calendrier, lancé par atelier.command) */
+export interface CalendrierDuMac {
+  etat: 'inactif' | 'injoignable' | 'a_demander' | 'refuse' | 'autorise';
+  a_inscrire: CreneauAInscrire[];
+}
+
 export interface Aujourdhui {
   journee: JourneeAssistant | null;
   proposition: PropositionAssistant | null;
@@ -51,6 +65,7 @@ export interface Aujourdhui {
   modele_disponible: boolean;
   fil: MessageAssistant[];
   ouverture: string;
+  calendrier: CalendrierDuMac;
 }
 
 export interface ReponseRetenue {

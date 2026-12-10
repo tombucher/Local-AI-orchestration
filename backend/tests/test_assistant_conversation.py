@@ -16,7 +16,7 @@ from sqlalchemy import select
 from app.models.assistant import JourneeAssistant, PropositionAssistant
 from app.models.project_summary import ProjectSummary
 from app.models.task import Task, TaskType
-from app.services import assistant, cafe
+from app.services import assistant, cafe, calendrier
 from app.services import assistant_conversation as conversation
 
 
@@ -106,8 +106,10 @@ async def test_une_journee_pleine_et_l_ia_propose_d_agir(client, auth_headers, d
     assert abs(etat["journee"]["temps_libre_min"] - attendu) <= 1
     assert etat["journee"]["pris"] == ["Cours, train, conseil 10:00–21:30"]
     assert "CALCULÉ" in faux.appels[0]["messages"][0]["content"]
-    assert [m["role"] for m in etat["fil"]] == ["tom", "assistant"]
-    action = etat["fil"][1]["action"]
+    # sans calendrier, l'ouverture d'avant ; elle fait partie du fil
+    assert [m["role"] for m in etat["fil"]] == ["assistant", "tom", "assistant"]
+    assert etat["fil"][0]["texte"] == conversation.OUVERTURE and etat["calendrier"]["etat"] == "inactif"
+    action = etat["fil"][2]["action"]
     assert action["qui"] == "ia" and action["source"] == "action" and action["projet"] == cafe.NOM_PROJET
     # le prompt donne l'heure, les jours et le pouvoir d'agir
     systeme = faux.appels[0]["messages"][0]["content"]
@@ -255,3 +257,102 @@ def test_sans_autre_jour_cite_tout_est_aujourdhui():
     assert not conversation.parle_d_autres_jours(["jeudi chargé"], now)
     assert conversation.parle_d_autres_jours(["et demain j'ai tout l'après-midi"], now)
     assert conversation.parle_d_autres_jours(["le 12/12 je suis libre"], now)
+
+
+# ------------------------------------------------------------ le calendrier --
+
+def test_les_evenements_du_mac_deviennent_des_creneaux():
+    jour = datetime(2026, 12, 10).date()
+    evts = [
+        {"titre": "Cours", "debut": "2026-12-10T11:45:00+01:00", "fin": "2026-12-10T18:00:00+01:00", "journee_entiere": False},
+        {"titre": "Conseil", "debut": "2026-12-10T19:00:00Z", "fin": "2026-12-10T23:30:00Z", "journee_entiere": False},
+        {"titre": "Vacances scolaires", "debut": "2026-12-10T00:00:00+01:00", "fin": "2026-12-11T00:00:00+01:00", "journee_entiere": True},
+        {"titre": "Hier soir", "debut": "2026-12-09T20:00:00+01:00", "fin": "2026-12-10T01:00:00+01:00", "journee_entiere": False},
+    ]
+    creneaux = calendrier.creneaux_du_calendrier(evts, jour)
+    assert [(c["quoi"], c["debut"], c["fin"]) for c in creneaux] == [
+        ("Cours", "11:45", "18:00"), ("Conseil", "20:00", "23:59"), ("Hier soir", "00:00", "01:00")]
+    assert calendrier.journees_entieres(evts) == ["Vacances scolaires"]
+    assert conversation.ouverture(evts[:2], jour).startswith("Bonjour ! Dans ton calendrier aujourd'hui : Cours 11 h 45–18 h, Conseil 20 h–23 h 59.")
+    assert "calendrier est vide" in conversation.ouverture([], jour)
+    assert conversation.ouverture(None, jour) == conversation.OUVERTURE
+    # un créneau raconté qui recouvre un événement n'est pas un doublon à inscrire
+    assert calendrier.deja_dans({"jour": "aujourdhui", "debut": "11:30", "fin": "18:00", "quoi": "cours"}, creneaux)
+    assert not calendrier.deja_dans({"jour": "aujourdhui", "debut": "18:27", "fin": "19:30", "quoi": "train"}, creneaux)
+
+
+@pytest.mark.asyncio
+async def test_le_calendrier_d_abord_puis_ce_qu_il_raconte(client, auth_headers, db_session, faux, monkeypatch):
+    aujourdhui = cafe.maintenant_paris().date().isoformat()
+    evts = [{"titre": "Cours", "debut": f"{aujourdhui}T11:45:00+01:00", "fin": f"{aujourdhui}T18:00:00+01:00",
+             "journee_entiere": False}]
+    inscrits = []
+
+    async def lire(jour):
+        return evts
+
+    async def etat():
+        return "autorise"
+
+    async def inscrire(titre, debut, fin, notes=""):
+        inscrits.append((titre, f"{debut:%H:%M}", f"{fin:%H:%M}"))
+        return f"id-{len(inscrits)}"
+    monkeypatch.setattr(calendrier, "evenements_du_jour", lire)
+    monkeypatch.setattr(calendrier, "etat", etat)
+    monkeypatch.setattr(calendrier, "inscrire", inscrire)
+
+    # en arrivant : il a déjà lu le calendrier
+    r = await client.get("/api/v1/assistant/aujourdhui", headers=auth_headers)
+    assert r.json()["ouverture"].startswith("Bonjour ! Dans ton calendrier aujourd'hui : Cours 11 h 45–18 h.")
+
+    faux.creneaux.append({"creneaux": [
+        {"jour": "aujourdhui", "date": None, "debut": "11:45", "fin": "18:00", "quoi": "cours"},
+        {"jour": "aujourdhui", "date": None, "debut": "18:27", "fin": "21:30", "quoi": "train puis conseil"},
+    ], "horizon": None})
+    faux.reponses.append(tour("D'accord."))
+    etat_ = (await parler(client, auth_headers, "En plus, train à 18 h 27 puis le conseil, j'arrive à 21 h 30.")).json()
+    assert etat_["fil"][0]["texte"].startswith("Bonjour ! Dans ton calendrier")
+    # le cours est dans le calendrier : seul le train est à inscrire
+    assert [c["quoi"] for c in etat_["calendrier"]["a_inscrire"]] == ["train puis conseil"]
+    assert etat_["journee"]["pris"] == ["Cours 11:45–18:00", "train puis conseil 18:27–21:30"]
+    assert "Son calendrier : lu" in faux.appels[0]["messages"][0]["content"]
+
+    r = await client.post("/api/v1/assistant/calendrier/inscrire", headers=auth_headers)
+    assert r.status_code == 200
+    assert inscrits == [("Train puis conseil", "18:27", "21:30")]
+    assert r.json()["calendrier"]["a_inscrire"] == []
+    assert "« Atelier »" in r.json()["fil"][-1]["texte"]
+
+    # au tour suivant, il ne le repropose pas (même si le calendrier ne l'a pas encore renvoyé)
+    faux.reponses.append(tour("Bien."))
+    etat_ = (await parler(client, auth_headers, "Et je dois préparer la note sur l'eau.")).json()
+    assert etat_["calendrier"]["a_inscrire"] == []
+    r = await client.post("/api/v1/assistant/calendrier/inscrire", headers=auth_headers)
+    assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_ne_pas_inscrire_et_calendrier_qui_refuse(client, auth_headers, db_session, faux, monkeypatch):
+    async def lire(jour):
+        return []
+
+    async def etat():
+        return "autorise"
+
+    async def refuse(*args, **kwargs):
+        return None
+    monkeypatch.setattr(calendrier, "evenements_du_jour", lire)
+    monkeypatch.setattr(calendrier, "etat", etat)
+    monkeypatch.setattr(calendrier, "inscrire", refuse)
+    faux.creneaux.append({"creneaux": [{"jour": "aujourdhui", "date": None, "debut": "10:00", "fin": "21:30", "quoi": "cours"}],
+                          "horizon": None})
+    faux.reponses.append(tour("D'accord."))
+    etat_ = (await parler(client, auth_headers, "Cours de 10 h à 21 h 30.")).json()
+    assert "calendrier est vide" in etat_["fil"][0]["texte"]
+    assert len(etat_["calendrier"]["a_inscrire"]) == 1
+    r = await client.post("/api/v1/assistant/calendrier/inscrire", headers=auth_headers)
+    assert r.status_code == 503 and "Calendrier" in json.dumps(r.json(), ensure_ascii=False)
+    r = await client.post("/api/v1/assistant/calendrier/ignorer", headers=auth_headers)
+    assert r.json()["calendrier"]["a_inscrire"] == []
+    faux.reponses.append(tour("Bien."))
+    assert (await parler(client, auth_headers, "Rien d'autre.")).json()["calendrier"]["a_inscrire"] == []

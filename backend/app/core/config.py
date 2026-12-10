@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     # le jeton évite les limitations de débit.
     ARENA_ACCESS_TOKEN: str = ""
 
+    # Calendrier du Mac (mac/calendrier, lancé par atelier.command). Jeton vide = désactivé.
+    CALENDRIER_HOST: str = "http://host.docker.internal:8765"
+    CALENDRIER_TOKEN: str = ""
+
     # Ollama
     OLLAMA_HOST: str = "http://host.docker.internal:11434"
     OLLAMA_MODEL_MISTRAL: str = "mistral:7b-instruct-q4_K_M"

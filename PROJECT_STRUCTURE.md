@@ -7,7 +7,8 @@ Mise à jour : 9 décembre 2026.
 ```
 orchestrateur-ia/
 ├── .env.example            # Variables d'environnement (copier en .env)
-├── atelier.command         # Ouvrir l'atelier d'un double-clic (Docker, Ollama, services, migrations)
+├── atelier.command         # Ouvrir l'atelier d'un double-clic (Docker, Ollama, services, migrations, pont Calendrier)
+├── mac/calendrier/         # Pont avec l'app Calendrier (Swift + EventKit, 127.0.0.1:8765, jeton CALENDRIER_TOKEN)
 ├── docker-compose.yml      # postgres, searxng, backend, frontend, db-backup (+ open-webui, profil chat)
 ├── db-backup/sauvegarde.sh # sauvegarde quotidienne : dump vérifié, purge après succès seulement
 ├── PROJECT_STATE.md        # État fonctionnel, sécurité, historique
@@ -70,6 +71,7 @@ backend/
 │       ├── occupation.py            # generation_en_cours() : le travail de fond attend pendant une génération
 │       ├── project_summary.py       # résumé de projet par le modèle local (schéma JSON, empreinte des sources)
 │       ├── cafe.py                  # le café : une veille par jour, passage la veille au soir, idées du jour
+│       ├── calendrier.py            # lit la journée dans Calendrier, écrit dans le calendrier « Atelier »
 │       ├── assistant.py             # journée → temps libre, choix du modèle vérifié par le code, règle de repli
 │       ├── assistant_conversation.py # le fil : créneaux relevés, temps calculé par le code, une action ou une proposition par tour
 │       ├── llm_client.py            # génération code/texte (streaming, double passe thinking)

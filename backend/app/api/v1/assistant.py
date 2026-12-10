@@ -15,6 +15,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.services import assistant
 from app.services import assistant_conversation as conversation
+from app.services import cafe, calendrier
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -59,6 +60,19 @@ class Message(BaseModel):
     action: Optional[Proposition] = None
 
 
+class CreneauAInscrire(BaseModel):
+    jour: str
+    date: Optional[str] = None
+    debut: str
+    fin: str
+    quoi: str
+
+
+class Calendrier(BaseModel):
+    etat: str   # inactif, injoignable, a_demander, refuse, autorise
+    a_inscrire: List[CreneauAInscrire] = []
+
+
 class Aujourdhui(BaseModel):
     journee: Optional[Journee]
     proposition: Optional[Proposition]
@@ -69,6 +83,7 @@ class Aujourdhui(BaseModel):
     modele_disponible: bool
     fil: List[Message] = []
     ouverture: str = conversation.OUVERTURE
+    calendrier: Calendrier = Calendrier(etat="inactif")
 
 
 class EntreeJournee(BaseModel):
@@ -133,9 +148,18 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
     journee = await assistant.journee_du_jour(db, user_id)
     bilan = await assistant.bilan_a_faire(db, user_id)
     disponible = await assistant.modele_joignable()
+    etat = await calendrier.etat()
+    a_inscrire = [CreneauAInscrire(**{k: c.get(k) for k in ("jour", "date", "debut", "fin", "quoi")})
+                  for c in ((journee.analyse or {}).get("a_inscrire") or [] if journee else [])]
+    agenda = Calendrier(etat=etat, a_inscrire=a_inscrire if etat == "autorise" else [])
+    ouverture = conversation.OUVERTURE
+    if etat == "autorise" and (journee is None or not journee.fil):
+        jour = cafe.maintenant_paris().date()
+        ouverture = conversation.ouverture(await calendrier.evenements_du_jour(jour), jour)
     if journee is None:
         return Aujourdhui(journee=None, proposition=None, acceptee=None, fin=None, correction=facteur,
-                          bilan_a_faire=await _proposition(db, bilan, facteur), modele_disponible=disponible)
+                          bilan_a_faire=await _proposition(db, bilan, facteur), modele_disponible=disponible,
+                          ouverture=ouverture, calendrier=agenda)
     fil = []
     for m in journee.fil or []:
         fil.append(Message(
@@ -154,6 +178,8 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
         correction=facteur,
         modele_disponible=disponible,
         fil=fil,
+        ouverture=ouverture,
+        calendrier=agenda,
     )
 
 
@@ -268,6 +294,30 @@ async def parler(entree: EntreeParler, current_user: User = Depends(get_current_
         logger.warning(f"🧭 Conversation : modèle injoignable ({str(e)[:160]})")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Le modèle local ne répond pas (Ollama est-il lancé ?). Ton message n'est pas perdu : renvoie-le.")
+    await db.commit()
+    return await _aujourdhui(db, current_user.id)
+
+
+@router.post("/calendrier/inscrire", response_model=Aujourdhui)
+async def inscrire(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """« Inscrire » : ce qu'il a raconté va dans le calendrier « Atelier » du Mac."""
+    try:
+        await conversation.inscrire_au_calendrier(db, current_user.id)
+    except LookupError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Rien à inscrire")
+    except RuntimeError as e:
+        await db.rollback()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e))
+    await db.commit()
+    return await _aujourdhui(db, current_user.id)
+
+
+@router.post("/calendrier/ignorer", response_model=Aujourdhui)
+async def ne_pas_inscrire(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    try:
+        await conversation.ne_pas_inscrire(db, current_user.id)
+    except LookupError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Pas de journée")
     await db.commit()
     return await _aujourdhui(db, current_user.id)
 

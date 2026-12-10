@@ -31,3 +31,6 @@ bug-report.csv
 
 # Brief de travail personnel (détails privés) : jamais dans le dépôt public
 BRIEF-ASSISTANT.md
+
+# Pont avec l'app Calendrier : binaire compilé et journaux
+mac/calendrier/build/

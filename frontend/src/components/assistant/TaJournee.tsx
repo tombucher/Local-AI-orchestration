@@ -7,12 +7,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, Clock, Loader2, Send, Sparkles, User } from 'lucide-react';
+import { Bot, CalendarPlus, Clock, Loader2, Send, Sparkles, User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { assistantApi } from '../../services/assistantApi';
 import { tasksService } from '../../services/tasks';
 import {
-  Aujourdhui, Bilan, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
+  Aujourdhui, Bilan, CreneauAInscrire, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
 } from '../../types/assistant.types';
 
 const champ = 'w-full px-3 py-2 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none';
@@ -200,6 +200,48 @@ const Bulle = ({ m, children }: { m: Pick<MessageAssistant, 'role' | 'texte'>; c
   </div>
 );
 
+const DEMAIN_OU_DATE = (c: CreneauAInscrire) =>
+  c.jour === 'demain' ? 'demain ' : c.jour === 'autre' && c.date ? `le ${c.date.slice(8, 10)}/${c.date.slice(5, 7)} ` : '';
+
+const AInscrire = ({ creneaux, onChange }: { creneaux: CreneauAInscrire[]; onChange: (a: Aujourdhui) => void }) => {
+  const [attente, setAttente] = useState(false);
+  const agir = async (appel: () => Promise<Aujourdhui>) => {
+    setAttente(true);
+    try {
+      onChange(await appel());
+    } catch {
+      // l'intercepteur affiche l'erreur (pont avec Calendrier éteint, par exemple)
+    } finally {
+      setAttente(false);
+    }
+  };
+  return (
+    <div className="border border-ink-line p-4 max-w-[85%]">
+      <p className="kicker flex items-center gap-1.5"><CalendarPlus className="w-3.5 h-3.5" /> Je l'inscris dans ton calendrier ?</p>
+      <ul className="mt-2 text-ink space-y-0.5">
+        {creneaux.map((c) => (
+          <li key={`${c.jour}-${c.date}-${c.debut}-${c.quoi}`}>
+            {DEMAIN_OU_DATE(c)}{c.debut.replace(':', ' h ')}–{c.fin.replace(':', ' h ')} · {c.quoi}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-xs text-ink-faint">Dans un calendrier à part, « Atelier », que tu peux masquer.</p>
+      <div className="mt-3 flex gap-2">
+        <button disabled={attente} onClick={() => agir(assistantApi.inscrire)} className={`${boutonPlein} inline-flex items-center gap-1.5`}>
+          {attente && <Loader2 className="w-4 h-4 animate-spin" />} Inscrire
+        </button>
+        <button disabled={attente} onClick={() => agir(assistantApi.ignorerCalendrier)} className={bouton}>Non</button>
+      </div>
+    </div>
+  );
+};
+
+const ETATS_CALENDRIER: Record<string, string> = {
+  injoignable: "Calendrier : le pont avec l'app Calendrier ne répond pas. Relance atelier.command.",
+  a_demander: "Calendrier : l'accès n'a pas encore été accordé. Relance atelier.command et accepte la demande de macOS.",
+  refuse: "Calendrier : l'accès a été refusé. Réglages Système → Confidentialité et sécurité → Calendriers.",
+};
+
 const TempsLibre = ({ etat, onChange }: { etat: Aujourdhui; onChange: (a: Aujourdhui) => void }) => {
   const j = etat.journee;
   if (!j || !j.lue_par_le_modele) return null;   // pas d'estimation du modèle : rien d'inventé à afficher
@@ -263,6 +305,9 @@ export const TaJournee = () => {
         </p>
       )}
       {etat.bilan_a_faire && <BilanDuSoir p={etat.bilan_a_faire} onFait={setEtat} />}
+      {ETATS_CALENDRIER[etat.calendrier.etat] && (
+        <p className="mb-3 text-xs text-ink-faint">{ETATS_CALENDRIER[etat.calendrier.etat]}</p>
+      )}
       <TempsLibre etat={etat} onChange={setEtat} />
 
       <div className="space-y-4">
@@ -273,6 +318,9 @@ export const TaJournee = () => {
             {m.action && <CarteAction p={m.action} occupe={attente} onRepondre={parler} onLancee={charger} />}
           </Bulle>
         ))}
+        {!attente && etat.calendrier.a_inscrire.length > 0 && (
+          <AInscrire creneaux={etat.calendrier.a_inscrire} onChange={setEtat} />
+        )}
         {attente && (
           <p className="text-ink-faint inline-flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Je réfléchis…</p>
         )}

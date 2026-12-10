@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.assistant import JourneeAssistant, PropositionAssistant
 from app.models.project import Project
 from app.services import assistant as a
+from app.services import calendrier
 from app.services import cafe
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,28 @@ MAX_MESSAGE_MODELE = 480   # imposé au modèle : sans borne, il déroule jusqu'
 SORTIE = 900
 
 OUVERTURE = "Bonjour ! Raconte-moi ta journée : ce que tu as à faire, ce qui t'attend, comment tu te sens."
+
+
+def _heure(hhmm: str) -> str:
+    h, m = hhmm.split(":")
+    return f"{int(h)} h" + (f" {m}" if m != "00" else "")
+
+
+def ouverture(evenements: Optional[List[Dict]], jour: date) -> str:
+    """« Avant tout, checker le calendrier, puis me demander » (Tom, 10/12)."""
+    if evenements is None:
+        return OUVERTURE
+    creneaux = calendrier.creneaux_du_calendrier(evenements, jour)
+    entieres = calendrier.journees_entieres(evenements)
+    if not creneaux and not entieres:
+        return ("Bonjour ! Ton calendrier est vide aujourd'hui. Qu'est-ce qui t'attend : cours, rendez-vous, "
+                "trajets, et ce que tu dois préparer ?")
+    vus = [f"{c['quoi']} {_heure(c['debut'])}–{_heure(c['fin'])}" for c in creneaux]
+    vus += [f"{t} (toute la journée)" for t in entieres]
+    return (f"Bonjour ! Dans ton calendrier aujourd'hui : {', '.join(vus)}. "
+            "Il y a autre chose de prévu (cours, trajets…) ? Et qu'est-ce que tu dois préparer ?")
+
+
 REPONSES_IMMEDIATES = {
     "oui": "C'est parti. Je te demanderai ce soir où tu en es.",
     "pas_aujourdhui": a.FIN_PAS_AUJOURDHUI,
@@ -232,6 +255,16 @@ def label_duree(minutes: int) -> str:
     return "15 min" if minutes <= 30 else "1 h" if minutes <= 120 else "demi-journée"
 
 
+def etat_du_calendrier(analyse: Dict) -> str:
+    if "calendrier" not in analyse:
+        return "non lu (il te raconte sa journée)."
+    entieres = analyse.get("journee_entiere") or []
+    if not analyse["calendrier"] and not entieres:
+        return "vide aujourd'hui : il n'y note pas tout, ce qu'il raconte compte autant."
+    return ("lu" + (f" ; toute la journée : {', '.join(entieres)}" if entieres else "")
+            + ". Il n'y note pas tout : ne redemande pas ce qui y est, mais ce qui manque.")
+
+
 def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, str], journee: JourneeAssistant,
                    facteur: float, cafe_du_jour: Dict, refus: int, occupee: Optional[str], now: datetime) -> str:
     ici = cafe.maintenant_paris(now)
@@ -256,7 +289,8 @@ def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, st
     return f"""Tu es l'assistant du matin d'un créateur indépendant (art numérique, design graphique, technologie ; associations, édition, enseignement). Vous discutez, en français, en vous tutoyant. Tu l'aides à décider quoi faire, UNE chose à la fois, et tu peux agir pour lui.
 
 MAINTENANT : {cafe.JOURS[ici.weekday()]} {ici:%d/%m}, il est {ici:%H:%M}.
-Ce qui est pris : {pris}.
+Son calendrier : {etat_du_calendrier(analyse)}
+Ce qui est pris (calendrier et ce qu'il a raconté) : {pris}.
 Temps libre (CALCULÉ, exact : utilise ces chiffres tels quels, ne recalcule pas, n'invente pas d'horaires) : {journee.temps_libre_min} min au total ; créneaux libres : {libres}. Ce sont les SEULS créneaux libres : les trajets, l'attente et la soirée ne sont pas du temps libre (après {a.FIN_DE_JOURNEE} h, on ne compte rien).
 {"L'IA prépare déjà : « " + occupee + " ». Ne propose PAS d'autre action_ia tant que ce n'est pas relu." if occupee else "Aucun travail de l'IA en cours : tu peux proposer une action_ia."}
 Refus aujourd'hui : {refus}. {"À 3 refus, n'insiste plus : ne propose plus de projet." if refus < a.MAX_REFUS else "Il a déjà refusé 3 fois : ne propose plus de projet aujourd'hui."}
@@ -329,6 +363,82 @@ async def _en_suspens(db: AsyncSession, journee: JourneeAssistant) -> List[Propo
     )).scalars().all())
 
 
+def mettre_a_jour_le_temps(journee: JourneeAssistant, releve: Optional[Creneaux],
+                           evenements: Optional[List[Dict]], now: datetime) -> None:
+    """Ce qui est pris = le calendrier + ce qu'il a raconté (sans doublon) ; le
+    code calcule le temps libre. Ce qu'il a raconté et qui n'est pas dans le
+    calendrier est proposé à l'inscription."""
+    if releve is None and evenements is None:
+        return
+    analyse = dict(journee.analyse or {})
+    if releve is not None:
+        if releve.horizon:
+            journee.horizon = releve.horizon
+        # Un message sans horaires n'efface pas ce qui a été relevé avant
+        racontes = [c.model_dump() for c in releve.creneaux] or analyse.get("creneaux") or []
+    else:
+        racontes = analyse.get("creneaux") or []
+    jour = cafe.maintenant_paris(now).date()
+    du_calendrier = (calendrier.creneaux_du_calendrier(evenements, jour) if evenements is not None
+                     else analyse.get("calendrier") or [])
+    seuls = [c for c in racontes if not calendrier.deja_dans(c, du_calendrier)]
+    tous = sorted(du_calendrier + seuls, key=lambda c: (c.get("jour") != "aujourdhui", c["debut"]))
+    minutes, libres = calculer_libre(tous, journee.horizon, now)
+    traites = set(analyse.get("inscrits") or []) | set(analyse.get("ignores") or [])
+    analyse.update(
+        mode="modele", creneaux=racontes, libres=libres,
+        pris=[f"{c['quoi']} {c['debut']}–{c['fin']}" for c in tous],
+        a_inscrire=[c for c in seuls if calendrier.cle(c) not in traites] if evenements is not None else [],
+    )
+    if evenements is not None:
+        analyse.update(calendrier=du_calendrier, journee_entiere=calendrier.journees_entieres(evenements))
+    journee.analyse = analyse
+    # Une correction à la main reste la sienne pour la journée
+    if "temps_corrige" not in analyse:
+        journee.temps_libre_min = minutes
+
+
+async def inscrire_au_calendrier(db: AsyncSession, user_id: int) -> JourneeAssistant:
+    """« Inscrire » : ce qu'il a raconté va dans le calendrier « Atelier »."""
+    journee = await a.journee_du_jour(db, user_id)
+    if journee is None or not (journee.analyse or {}).get("a_inscrire"):
+        raise LookupError("rien à inscrire")
+    analyse = dict(journee.analyse)
+    now = datetime.now(timezone.utc)
+    faits, restes = [], []
+    for c in analyse["a_inscrire"]:
+        jour = _date_du(c, now)
+        ident = None
+        if jour is not None:
+            debut = datetime.combine(jour, time_.fromisoformat(c["debut"]), tzinfo=cafe.PARIS)
+            fin = datetime.combine(jour, time_.fromisoformat(c["fin"]), tzinfo=cafe.PARIS)
+            titre = c["quoi"][:1].upper() + c["quoi"][1:]
+            ident = await calendrier.inscrire(titre, debut, fin, "Inscrit par l'assistant de l'atelier.")
+        (faits if ident else restes).append(c)
+    if not faits:
+        raise RuntimeError("Le calendrier n'a rien accepté : le pont avec Calendrier est-il lancé ?")
+    analyse["inscrits"] = list(analyse.get("inscrits") or []) + [calendrier.cle(c) for c in faits]
+    analyse["a_inscrire"] = restes
+    journee.analyse = analyse
+    liste = ", ".join(f"{c['quoi']} {_heure(c['debut'])}–{_heure(c['fin'])}" for c in faits)
+    await _ajouter(journee, "assistant", f"C'est noté dans ton calendrier « Atelier » : {liste}."
+                   + (" Le reste n'est pas passé." if restes else ""))
+    await db.flush()
+    return journee
+
+
+async def ne_pas_inscrire(db: AsyncSession, user_id: int) -> JourneeAssistant:
+    journee = await a.journee_du_jour(db, user_id)
+    if journee is None:
+        raise LookupError("pas de journée")
+    analyse = dict(journee.analyse or {})
+    analyse["ignores"] = list(analyse.get("ignores") or []) + [calendrier.cle(c) for c in analyse.get("a_inscrire") or []]
+    analyse["a_inscrire"] = []
+    journee.analyse = analyse
+    await db.flush()
+    return journee
+
+
 async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[str] = None,
                  proposition_id: Optional[int] = None, client: Optional[Client] = None) -> JourneeAssistant:
     """Un tour de conversation. `reponse` : un bouton cliqué sous une proposition
@@ -339,6 +449,11 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     if not texte and reponse is None:
         raise ValueError("un message ou une réponse")
     journee = await _journee(db, user_id)
+    now = datetime.now(timezone.utc)
+    evenements = await calendrier.evenements_du_jour(cafe.maintenant_paris(now).date())
+    if not journee.fil:
+        # Ce qu'il a lu en arrivant fait partie de la conversation
+        await _ajouter(journee, "assistant", ouverture(evenements, cafe.maintenant_paris(now).date()))
     if not journee.texte and texte and reponse is None:
         journee.texte = texte
     await _ajouter(journee, "tom", texte or LIBELLES_BOUTONS[reponse])
@@ -357,24 +472,12 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
             await db.flush()
             return journee
 
-    now = datetime.now(timezone.utc)
     client = client or Client(host=a.settings.OLLAMA_HOST)
+    releve = None
     if texte and reponse is None:
         paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"][-8:]
         releve = await extraire_creneaux(paroles, now, client, await a.modele_du_choix(db, user_id))
-        if releve is not None:
-            if releve.horizon:
-                journee.horizon = releve.horizon
-            # Un message sans horaires n'efface pas ce qui a été relevé avant
-            creneaux = [c.model_dump() for c in releve.creneaux] or (journee.analyse or {}).get("creneaux") or []
-            minutes, libres = calculer_libre(creneaux, journee.horizon, now)
-            analyse = dict(journee.analyse or {})
-            analyse.update(mode="modele", creneaux=creneaux, libres=libres,
-                           pris=[f"{c['quoi']} {c['debut']}–{c['fin']}" for c in creneaux])
-            journee.analyse = analyse
-            # Une correction à la main reste la sienne pour la journée
-            if "temps_corrige" not in analyse:
-                journee.temps_libre_min = minutes
+    mettre_a_jour_le_temps(journee, releve, evenements, now)
 
     refus = await a.refus_du_jour(db, journee)
     facteur = await a.correction(db, user_id)
