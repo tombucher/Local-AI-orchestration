@@ -14,6 +14,7 @@ proposé : c'est un contenant, pas un projet de travail.
 import asyncio
 import hashlib
 import logging
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -27,7 +28,7 @@ from app.core.config import settings
 from app.models.cafe import CafeDuJour
 from app.models.project import Project, ProjectStatus, ProjectType
 from app.models.task import Task, TaskStatus
-from app.models.veille_result import VeilleResult, VeilleResultStatus
+from app.models.veille_result import VeilleResult, VeilleResultStatus, VeilleResultType
 from app.models.veille_topic import VeilleScope, VeilleTopic
 from app.services.model_registry import (
     llm_limits, log_llm_call, messages_tokens, resolve_model, think_kwargs,
@@ -264,13 +265,62 @@ async def trouvailles(db: AsyncSession, veilles: List[VeilleTopic],
     if not veilles:
         return []
     depuis = (now or datetime.now(timezone.utc)) - timedelta(days=FENETRE_JOURS)
-    return list((await db.execute(
+    aujourd_hui = maintenant_paris(now).date()
+    return [r for r in (await db.execute(
         select(VeilleResult).where(
             VeilleResult.topic_id.in_([v.id for v in veilles]),
             VeilleResult.found_at >= depuis,
             VeilleResult.status != VeilleResultStatus.DISMISSED,
-        ).order_by(VeilleResult.relevance_score.desc(), VeilleResult.found_at.desc()).limit(MAX_TROUVAILLES)
-    )).scalars().all())
+        ).order_by(VeilleResult.relevance_score.desc(), VeilleResult.found_at.desc()).limit(MAX_TROUVAILLES * 3)
+    )).scalars().all() if not perimee(r, aujourd_hui)][:MAX_TROUVAILLES]
+
+
+# ------------------------------------------------------------ périmées --
+# 10/12 : un appel d'offres clos depuis le 16/09 servi au café. La date limite
+# n'est presque jamais enregistrée (4 trouvailles sur 499) : on lit aussi les
+# dates écrites dans le titre et le résumé.
+
+MOIS = {"janvier": 1, "février": 2, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6, "juillet": 7,
+        "août": 8, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "décembre": 12, "decembre": 12}
+DATE_CHIFFRES = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})\b")
+DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+DATE_LETTRES = re.compile(r"\b(\d{1,2})(?:er)?\s+(" + "|".join(MOIS) + r")\s+(\d{4})\b", re.IGNORECASE)
+A_ECHEANCE = re.compile(r"appel|candidature|clôtur|clotur|date limite|avant le|jusqu.au|marché|consultation|subvention|résidence",
+                        re.IGNORECASE)
+TYPES_A_ECHEANCE = (VeilleResultType.FUNDING_OPPORTUNITY, VeilleResultType.CALL_FOR_PROPOSALS)
+
+
+def dates_citees(texte: str) -> List[date]:
+    sortie = []
+    for j, m, a in DATE_CHIFFRES.findall(texte or ""):
+        a = int(a) + (2000 if len(a) == 2 else 0)
+        try:
+            sortie.append(date(a, int(m), int(j)))
+        except ValueError:
+            pass
+    for a, m, j in DATE_ISO.findall(texte or ""):
+        try:
+            sortie.append(date(int(a), int(m), int(j)))
+        except ValueError:
+            pass
+    for j, mois, a in DATE_LETTRES.findall(texte or ""):
+        try:
+            sortie.append(date(int(a), MOIS[mois.lower()], int(j)))
+        except ValueError:
+            pass
+    return sortie
+
+
+def perimee(resultat: VeilleResult, aujourd_hui: date) -> bool:
+    """Date limite passée ; ou, pour un appel / une candidature, toutes les
+    dates qu'il cite sont passées (un appel d'offres publié en juillet est clos)."""
+    if resultat.deadline is not None:
+        return resultat.deadline.date() < aujourd_hui
+    texte = " ".join(t for t in (resultat.title, resultat.ai_summary, resultat.description) if t)
+    if resultat.result_type not in TYPES_A_ECHEANCE and not A_ECHEANCE.search(texte):
+        return False
+    dates = dates_citees(texte)
+    return bool(dates) and max(dates) < aujourd_hui
 
 
 async def pour_les_projets(db: AsyncSession, user_id: int, now: Optional[datetime] = None) -> List[Dict]:
@@ -285,15 +335,17 @@ async def pour_les_projets(db: AsyncSession, user_id: int, now: Optional[datetim
             Project.user_id == user_id, Project.status.in_(STATUTS_DES_PROJETS),
             VeilleTopic.cafe_jour.is_(None),
             VeilleResult.found_at >= now - timedelta(days=FENETRE_PROJETS_JOURS),
-            VeilleResult.status != VeilleResultStatus.DISMISSED,
+            # gardée ou écartée : il a déjà tranché, elle ne revient pas
+            VeilleResult.status.in_([VeilleResultStatus.NEW, VeilleResultStatus.READ]),
             VeilleResult.relevance_score >= PERTINENCE_PROJETS,
         )
         .order_by(VeilleResult.relevance_score.desc(), VeilleResult.found_at.desc())
         .limit(80)
     )).unique().all()
     choisis, par_projet = [], {}
+    aujourd_hui = maintenant_paris(now).date()
     for resultat, projet in lignes:
-        if est_projet_du_cafe(projet) or par_projet.get(projet.id, 0) >= PAR_PROJET:
+        if est_projet_du_cafe(projet) or par_projet.get(projet.id, 0) >= PAR_PROJET or perimee(resultat, aujourd_hui):
             continue
         par_projet[projet.id] = par_projet.get(projet.id, 0) + 1
         choisis.append((resultat, projet))

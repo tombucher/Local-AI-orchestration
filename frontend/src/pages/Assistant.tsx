@@ -13,6 +13,7 @@ import { Navbar } from '../components/Layout/Navbar';
 import { Sidebar } from '../components/Layout/Sidebar';
 import Loader from '../components/ui/Loader';
 import { cafeApi } from '../services/cafeApi';
+import { tasksService } from '../services/tasks';
 import { TaJournee } from '../components/assistant/TaJournee';
 import { Cafe, IdeeDuJour, JOURS, Portee, PORTEES, VeilleCafe } from '../types/cafe.types';
 
@@ -190,6 +191,18 @@ export const Assistant = () => {
     return () => window.clearTimeout(minuterie.current);
   }, [cafe, charger, chargerIdees]);
 
+  // Une trouvaille pour un projet : on la garde (le projet la retient, la veille
+  // apprend ce registre) ou on l'écarte (la veille apprend à ne plus la servir)
+  const decider = async (id: number, statut: 'saved' | 'dismissed') => {
+    try {
+      await tasksService.updateVeilleResult(id, { status: statut });
+      setCafe((c) => c && { ...c, pour_tes_projets: c.pour_tes_projets.filter((t) => t.id !== id) });
+      toast.success(statut === 'saved' ? 'Gardé dans le projet' : 'Écarté : la veille en tiendra compte');
+    } catch {
+      toast.error("Ça n'a pas marché, réessaie");
+    }
+  };
+
   const activer = async (cle: string) => {
     try {
       await cafeApi.activerModele(cle);
@@ -275,10 +288,27 @@ export const Assistant = () => {
                             </a>
                           ) : <span className="text-ink">{t.titre}</span>}
                           {t.resume && <p className="text-sm text-ink-soft mt-0.5">{court(t.resume)}</p>}
+                          <div className="mt-2 flex flex-wrap gap-2 text-sm">
+                            <button onClick={() => decider(t.id, 'saved')}
+                              className="px-2.5 py-1 border border-ink text-ink hover:bg-ink hover:text-paper">
+                              Garder pour {t.projet}
+                            </button>
+                            <button onClick={() => decider(t.id, 'dismissed')}
+                              className="px-2.5 py-1 border border-ink-line text-ink-soft hover:border-ink hover:text-ink">
+                              Pas utile
+                            </button>
+                            <Link to={`/projects/${t.project_id}`}
+                              className="px-2.5 py-1 text-ink-soft hover:text-accent">
+                              Ouvrir le projet →
+                            </Link>
+                          </div>
                         </div>
                       </li>
                     ))}
                   </ul>
+                  <p className="text-xs text-ink-faint mt-2">
+                    Ce que les veilles de tes projets ont trouvé ces 3 derniers jours. Garder l'ajoute au projet ; écarter apprend à la veille ce qui ne t'intéresse pas.
+                  </p>
                 </section>
               )}
 

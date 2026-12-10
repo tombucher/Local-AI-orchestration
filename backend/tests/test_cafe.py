@@ -248,7 +248,9 @@ async def test_les_veilles_des_projets_remontent_au_cafe(client, auth_headers, d
     trouvaille("Bulletin", "Troisième du bulletin", 75)      # au-delà de 2 par projet
     trouvaille("Bulletin", "Trop vieux", 99, jours=5)          # hors de la fenêtre de 3 jours
     trouvaille("Bulletin", "Écartée", 99, statut=VeilleResultStatus.DISMISSED)
+    trouvaille("Bulletin", "Appel d'offres publié le 6 juillet 2026, clôture 16.09.26", 99)   # périmé
     trouvaille("Site", "Accessibilité", 70)
+    trouvaille("Site", "Déjà gardée", 99, statut=VeilleResultStatus.SAVED)
     trouvaille("Site", "Bruit", 40)                            # sous le seuil
     trouvaille("Vieux", "Projet archivé", 99)
     await db_session.commit()
@@ -276,3 +278,19 @@ async def test_les_veilles_des_projets_remontent_au_cafe(client, auth_headers, d
         module.Client = ancien
     assert "trouvé par la veille du projet" in faux.prompt and "Bulletin" in faux.prompt
     assert idees == [{"texte": "Répondre à l'appel des imprimeurs.", "projet_id": bulletin.id, "projet": "Bulletin"}]
+
+
+def test_une_trouvaille_perimee_ne_sert_pas_au_cafe():
+    from datetime import date
+    from app.models.veille_result import VeilleResultType as T
+    jour = date(2026, 12, 10)
+
+    def r(titre, resume="", type_=T.NEWS_ARTICLE, deadline=None):
+        return VeilleResult(title=titre, ai_summary=resume, result_type=type_, relevance_score=80, deadline=deadline)
+    assert cafe.perimee(r("Signalétique", "Le 6 juillet 2026, un appel d'offres porte sur la vitrophanie."), jour)
+    assert cafe.perimee(r("Résidence", "Candidatures jusqu'au 30/11/2026"), jour)
+    assert not cafe.perimee(r("Résidence", "Candidatures jusqu'au 15/01/2027"), jour)
+    assert not cafe.perimee(r("Appel à projets", type_=T.CALL_FOR_PROPOSALS), jour)      # sans date : on garde
+    assert not cafe.perimee(r("Un article de juillet", "Publié le 6 juillet 2026."), jour)  # pas une échéance
+    assert cafe.perimee(r("x", deadline=datetime(2026, 12, 1, tzinfo=timezone.utc)), jour)
+    assert not cafe.perimee(r("x", "clos le 1/12/2026", deadline=datetime(2027, 1, 5, tzinfo=timezone.utc)), jour)

@@ -16,6 +16,10 @@ Constat : le café ne montrait que ses 3 veilles (une par jour : rien le jeudi),
 - Les idées du jour les lisent aussi (donc des idées même sans veille du café ce jour-là) et peuvent nommer un projet en sommeil.
 - La conversation les voit (« pour le projet #… , sans activité depuis N j », avec le lien) : consigne de réveiller un projet endormi par une action_ia rattachée à ce projet, qui part de la trouvaille. La tâche préparée atterrit alors dans le projet, pas dans « Le café ».
 
+### Retour de Tom : « je ne comprends pas la section » + un appel d'offres clos
+- Chaque trouvaille « Pour tes projets » se tranche : **Garder pour <projet>** (statut saved : le projet la retient, la veille apprend ce registre), **Pas utile** (dismissed : la veille apprend à ne plus la servir), **Ouvrir le projet**. Une trouvaille tranchée ne revient plus au café.
+- `cafe.perimee` : date limite passée, ou, pour un appel / une candidature / un marché, toutes les dates citées dans le titre ou le résumé sont passées (la date limite n'est enregistrée que pour 4 trouvailles sur 499). Appliqué au café et aux trouvailles des projets. L'appel d'offres « signalétique » (publié le 6/07, clos le 16/09) ne remonte plus.
+
 ## 🗓 10 décembre 2026 — lot 3 : l'app « Atelier » dans la barre des menus
 
 Tom : « l'orchestrateur tourne en arrière-plan, ça devient mon back, mais mon front est une simple conversation ».
