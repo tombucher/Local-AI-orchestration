@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 dire() { printf '\033[1m%s\033[0m\n' "$1"; }
 
 if [ "${1:-}" = "stop" ]; then
-    pkill -f "mac/calendrier/build/calendrier-atelier" 2>/dev/null || true
+    pkill -f "calendrier-atelier" 2>/dev/null || true
     docker compose down
     dire "Atelier fermé. Docker Desktop reste ouvert (Cmd+Q pour le quitter)."
     exit 0

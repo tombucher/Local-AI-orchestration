@@ -7,7 +7,13 @@
 set -e
 ICI="$(cd "$(dirname "$0")" && pwd)"
 RACINE="$(cd "$ICI/../.." && pwd)"
-BIN="$ICI/build/calendrier-atelier"
+# Une petite app (sans icône dans le Dock) plutôt qu'un simple binaire : macOS
+# attribue alors la demande d'accès à « Calendrier de l'atelier » elle-même,
+# d'où qu'on la lance. Lancé depuis une autre app (ex. Claude), un binaire nu
+# se voyait refuser l'accès sans qu'aucune fenêtre ne s'affiche.
+APP="$ICI/build/CalendrierAtelier.app"
+BIN="$APP/Contents/MacOS/calendrier-atelier"
+LOG="$ICI/build/calendrier.log"
 PORT=8765
 
 JETON=$(grep -E '^CALENDRIER_TOKEN=' "$RACINE/.env" 2>/dev/null | tail -1 | cut -d= -f2-)
@@ -16,13 +22,17 @@ if [ ${#JETON} -lt 16 ]; then
     exit 0
 fi
 
-if curl -sf -m 2 -H "X-Atelier-Token: $JETON" "http://127.0.0.1:$PORT/etat" >/dev/null 2>&1; then
-    exit 0   # déjà lancé
+ETAT=$(curl -sf -m 2 -H "X-Atelier-Token: $JETON" "http://127.0.0.1:$PORT/etat" 2>/dev/null || true)
+if echo "$ETAT" | grep -q '"autorise"'; then
+    exit 0   # déjà lancé, accès accordé
 fi
+# Lancé mais sans accès (ou ancienne version) : on le remplace pour redemander
+pkill -f "calendrier-atelier" 2>/dev/null && sleep 1 || true
 
 if [ ! -x "$BIN" ] || [ "$ICI/Calendrier.swift" -nt "$BIN" ] || [ "$ICI/Info.plist" -nt "$BIN" ]; then
     echo "Calendrier : compilation du pont…"
-    mkdir -p "$ICI/build"
+    mkdir -p "$APP/Contents/MacOS"
+    cp "$ICI/Info.plist" "$APP/Contents/Info.plist"
     OPTIONS=(-O -swift-version 5 "$ICI/Calendrier.swift" -o "$BIN"
              -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$ICI/Info.plist")
     if ! swiftc "${OPTIONS[@]}" 2>"$ICI/build/compilation.log"; then
@@ -39,7 +49,9 @@ EOF
             exit 0
         }
     fi
+    codesign --force --sign - "$APP" 2>/dev/null || true
 fi
 
-CALENDRIER_TOKEN="$JETON" CALENDRIER_PORT="$PORT" nohup "$BIN" --demander >> "$ICI/build/calendrier.log" 2>&1 &
-echo "Calendrier : pont lancé (si macOS demande l'accès à Calendrier, accepte)."
+open -g -n "$APP" --env CALENDRIER_TOKEN="$JETON" --env CALENDRIER_PORT="$PORT" \
+    --stdout "$LOG" --stderr "$LOG" --args --demander
+echo "Calendrier : pont lancé. Si macOS demande l'accès de « Calendrier de l'atelier » à tes calendriers, accepte."

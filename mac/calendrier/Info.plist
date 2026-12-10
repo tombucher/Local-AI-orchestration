@@ -4,6 +4,18 @@
 <dict>
 	<key>CFBundleIdentifier</key>
 	<string>local.atelier.calendrier</string>
+	<key>CFBundleExecutable</key>
+	<string>calendrier-atelier</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>Calendrier de l'atelier</string>
 	<key>CFBundleName</key>
 	<string>Calendrier de l'atelier</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
