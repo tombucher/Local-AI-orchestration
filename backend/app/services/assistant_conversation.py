@@ -186,9 +186,33 @@ def calculer_libre(creneaux: List[Dict], horizon: str, now: datetime):
     return total, libres
 
 
-async def extraire_creneaux(paroles: List[str], now: datetime, client: Client) -> Optional[Creneaux]:
-    """Le modèle rapide relève les créneaux pris ; None s'il ne répond pas."""
-    model = a.modele_rapide()
+AUTRES_JOURS = re.compile(
+    r"demain|semaine|week-?end|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|\b\d{1,2}\s*/\s*\d{1,2}\b|\b\d{1,2}\s+(?:janv|f[ée]v|mars|avr|mai|juin|juil|ao[uû]|sept|oct|nov|d[ée]c)",
+    re.IGNORECASE)
+
+
+def parle_d_autres_jours(paroles: List[str], now: datetime) -> bool:
+    """A-t-il parlé d'un autre jour qu'aujourd'hui ? (le nom du jour même ne compte pas)"""
+    aujourdhui = cafe.JOURS[cafe.maintenant_paris(now).weekday()]
+    texte = " ".join(paroles).lower().replace(aujourdhui, "")
+    return bool(AUTRES_JOURS.search(texte))
+
+
+def recaler(releve: Creneaux, paroles: List[str], now: datetime) -> Creneaux:
+    """Le 10/12, gemma a daté de demain toute une journée décrite sans le mot
+    « demain » : 7 h « libres » pour une journée pleine. S'il n'a parlé d'aucun
+    autre jour, tout est aujourd'hui, et l'horizon reste la journée."""
+    if parle_d_autres_jours(paroles, now):
+        return releve
+    for c in releve.creneaux:
+        c.jour, c.date = "aujourdhui", None
+    releve.horizon = None
+    return releve
+
+
+async def extraire_creneaux(paroles: List[str], now: datetime, client: Client, model: str) -> Optional[Creneaux]:
+    """Relève les créneaux pris, avec le modèle de la conversation (un seul
+    modèle chargé) ; None s'il ne répond pas."""
     messages = [{"role": "user", "content": prompt_creneaux(paroles, now)}]
     options = {"temperature": 0.1, **a.llm_limits(model, a.messages_tokens(messages), 500)}
     try:
@@ -197,7 +221,7 @@ async def extraire_creneaux(paroles: List[str], now: datetime, client: Client) -
         )
         a.log_llm_call("créneaux de l'assistant", model, options, brut)
         from app.services.project_summary import _decoder
-        return Creneaux.model_validate(_decoder(brut["message"].get("content") or ""))
+        return recaler(Creneaux.model_validate(_decoder(brut["message"].get("content") or "")), paroles, now)
     except (ValueError, ValidationError, KeyError) as e:
         logger.warning(f"🧭 Créneaux illisibles : {str(e)[:160]}")
         return None
@@ -233,7 +257,7 @@ def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, st
 
 MAINTENANT : {cafe.JOURS[ici.weekday()]} {ici:%d/%m}, il est {ici:%H:%M}.
 Ce qui est pris : {pris}.
-Temps libre (CALCULÉ, exact : utilise ces chiffres tels quels, ne recalcule pas, n'invente pas d'horaires) : {journee.temps_libre_min} min au total ; créneaux libres : {libres}.
+Temps libre (CALCULÉ, exact : utilise ces chiffres tels quels, ne recalcule pas, n'invente pas d'horaires) : {journee.temps_libre_min} min au total ; créneaux libres : {libres}. Ce sont les SEULS créneaux libres : les trajets, l'attente et la soirée ne sont pas du temps libre (après {a.FIN_DE_JOURNEE} h, on ne compte rien).
 {"L'IA prépare déjà : « " + occupee + " ». Ne propose PAS d'autre action_ia tant que ce n'est pas relu." if occupee else "Aucun travail de l'IA en cours : tu peux proposer une action_ia."}
 Refus aujourd'hui : {refus}. {"À 3 refus, n'insiste plus : ne propose plus de projet." if refus < a.MAX_REFUS else "Il a déjà refusé 3 fois : ne propose plus de projet aujourd'hui."}
 
@@ -337,7 +361,7 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     client = client or Client(host=a.settings.OLLAMA_HOST)
     if texte and reponse is None:
         paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"][-8:]
-        releve = await extraire_creneaux(paroles, now, client)
+        releve = await extraire_creneaux(paroles, now, client, await a.modele_du_choix(db, user_id))
         if releve is not None:
             if releve.horizon:
                 journee.horizon = releve.horizon

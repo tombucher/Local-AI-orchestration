@@ -236,3 +236,22 @@ def test_un_message_coupe_s_arrete_a_la_derniere_phrase():
     assert t.message == "Je te prépare ça."
     # le schéma oblige le modèle à écrire action_ia, même à null
     assert {"action_ia", "proposition", "intention"} <= set(conversation.SCHEMA_TOUR["required"])
+
+
+def test_sans_autre_jour_cite_tout_est_aujourdhui():
+    # 10/12, 9 h 33 : gemma avait daté de demain toute la journée de Tom → 7 h « libres »
+    now = datetime(2026, 12, 10, 8, 33, tzinfo=timezone.utc)
+    paroles = ["j'ai cours de 11h45 à 18h, je dois partir à 10h, ensuite je prend un train à 18h27, puis j'ai réunion "
+               "du conseil municipal à 20h00 mais j'y serai à 21h30. Je dois préparer ma réunion de conseil."]
+    releve = conversation.Creneaux.model_validate({"horizon": "deux_jours", "creneaux": [
+        {"jour": "demain", "date": "2026-12-11", "debut": "10:00", "fin": "21:30", "quoi": "cours, trajet, conseil"},
+        {"jour": "autre", "date": "2026-12-11", "debut": "18:27", "fin": "19:30", "quoi": "train"},
+    ]})
+    releve = conversation.recaler(releve, paroles, now)
+    assert releve.horizon is None and {c.jour for c in releve.creneaux} == {"aujourdhui"}
+    minutes, libres = conversation.calculer_libre([c.model_dump() for c in releve.creneaux], "jour", now)
+    assert minutes == 27 and libres == ["jeudi 09:33–10:00 (27 min)"]
+    # le nom du jour même (« jeudi » un jeudi) ne compte pas ; « demain » ou une date, si
+    assert not conversation.parle_d_autres_jours(["jeudi chargé"], now)
+    assert conversation.parle_d_autres_jours(["et demain j'ai tout l'après-midi"], now)
+    assert conversation.parle_d_autres_jours(["le 12/12 je suis libre"], now)
