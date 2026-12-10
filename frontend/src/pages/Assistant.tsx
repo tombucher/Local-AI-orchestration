@@ -17,6 +17,9 @@ import { tasksService } from '../services/tasks';
 import { TaJournee } from '../components/assistant/TaJournee';
 import { Cafe, IdeeDuJour, JOURS, Portee, PORTEES, VeilleCafe } from '../types/cafe.types';
 
+/** Raisons courantes de « Pas utile » : un clic, ou ses propres mots */
+const RAISONS = ['Hors sujet', 'Pas une vraie ressource', 'Déjà connu', 'Trop loin de chez moi', 'Périmé'];
+
 const court = (texte: string | null, max = 180) =>
   !texte ? '' : texte.length <= max ? texte : `${texte.slice(0, max).trimEnd()}…`;
 
@@ -193,13 +196,45 @@ export const Assistant = () => {
 
   // Une trouvaille pour un projet : on la garde (le projet la retient, la veille
   // apprend ce registre) ou on l'écarte (la veille apprend à ne plus la servir)
-  const decider = async (id: number, statut: 'saved' | 'dismissed') => {
+  const retirer = (id: number) =>
+    setCafe((c) => c && { ...c, pour_tes_projets: c.pour_tes_projets.filter((t) => t.id !== id) });
+  const [pourquoi, setPourquoi] = useState<{ id: number; raison: string } | null>(null);
+  const [enCours, setEnCours] = useState<number | null>(null);
+  const [versionJournee, setVersionJournee] = useState(0);
+
+  const garder = async (id: number) => {
     try {
-      await tasksService.updateVeilleResult(id, { status: statut });
-      setCafe((c) => c && { ...c, pour_tes_projets: c.pour_tes_projets.filter((t) => t.id !== id) });
-      toast.success(statut === 'saved' ? 'Gardé dans le projet' : 'Écarté : la veille en tiendra compte');
+      await tasksService.updateVeilleResult(id, { status: 'saved' });
+      retirer(id);
+      toast.success('Gardé dans le projet');
     } catch {
       toast.error("Ça n'a pas marché, réessaie");
+    }
+  };
+
+  const ecarter = async (id: number, raison: string) => {
+    try {
+      await cafeApi.ecarter(id, raison.trim());
+      retirer(id);
+      setPourquoi(null);
+      toast.success(raison.trim() ? 'Écarté : la veille lira ta raison' : 'Écarté');
+    } catch {
+      // l'intercepteur affiche l'erreur
+    }
+  };
+
+  const preparer = async (id: number, projet: string) => {
+    setEnCours(id);
+    try {
+      const t = await cafeApi.preparer(id);
+      if (['ready', 'created'].includes(t.statut.toLowerCase())) await tasksService.generateTask(t.tache_id);
+      retirer(id);
+      setVersionJournee((v) => v + 1);
+      toast.success(`L'IA s'y met : la note arrivera dans ${projet}`);
+    } catch {
+      // l'intercepteur affiche l'erreur (ex. un autre travail en cours)
+    } finally {
+      setEnCours(null);
     }
   };
 
@@ -288,26 +323,58 @@ export const Assistant = () => {
                             </a>
                           ) : <span className="text-ink">{t.titre}</span>}
                           {t.resume && <p className="text-sm text-ink-soft mt-0.5">{court(t.resume)}</p>}
-                          <div className="mt-2 flex flex-wrap gap-2 text-sm">
-                            <button onClick={() => decider(t.id, 'saved')}
-                              className="px-2.5 py-1 border border-ink text-ink hover:bg-ink hover:text-paper">
-                              Garder pour {t.projet}
-                            </button>
-                            <button onClick={() => decider(t.id, 'dismissed')}
-                              className="px-2.5 py-1 border border-ink-line text-ink-soft hover:border-ink hover:text-ink">
-                              Pas utile
-                            </button>
-                            <Link to={`/projects/${t.project_id}`}
-                              className="px-2.5 py-1 text-ink-soft hover:text-accent">
-                              Ouvrir le projet →
-                            </Link>
-                          </div>
+                          {pourquoi?.id === t.id ? (
+                            <form className="mt-2 space-y-2 text-sm"
+                              onSubmit={(e) => { e.preventDefault(); ecarter(t.id, pourquoi.raison); }}>
+                              <p className="text-ink-soft">Pourquoi ce n'est pas utile ? La veille s'en souviendra.</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {RAISONS.map((r) => (
+                                  <button key={r} type="button" onClick={() => setPourquoi({ id: t.id, raison: r })}
+                                    className={`px-2 py-0.5 border text-xs ${pourquoi.raison === r ? 'border-ink text-ink' : 'border-ink-line text-ink-soft hover:border-ink'}`}>
+                                    {r}
+                                  </button>
+                                ))}
+                              </div>
+                              <input autoFocus value={pourquoi.raison} maxLength={300}
+                                onChange={(e) => setPourquoi({ id: t.id, raison: e.target.value })}
+                                placeholder="ou en quelques mots (facultatif)"
+                                className="w-full px-2.5 py-1.5 bg-transparent border border-ink-line focus:border-ink outline-none" />
+                              <div className="flex gap-2">
+                                <button type="submit" className="px-2.5 py-1 border border-ink text-ink hover:bg-ink hover:text-paper">
+                                  Écarter
+                                </button>
+                                <button type="button" onClick={() => setPourquoi(null)} className="px-2.5 py-1 text-ink-soft hover:text-ink">
+                                  Annuler
+                                </button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="mt-2 flex flex-wrap gap-2 text-sm">
+                              <button onClick={() => preparer(t.id, t.projet)} disabled={enCours !== null}
+                                className="px-2.5 py-1 border border-ink bg-ink text-paper hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5">
+                                {enCours === t.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                Prépare-moi une note
+                              </button>
+                              <button onClick={() => garder(t.id)}
+                                className="px-2.5 py-1 border border-ink text-ink hover:bg-ink hover:text-paper">
+                                Garder pour {t.projet}
+                              </button>
+                              <button onClick={() => setPourquoi({ id: t.id, raison: '' })}
+                                className="px-2.5 py-1 border border-ink-line text-ink-soft hover:border-ink hover:text-ink">
+                                Pas utile
+                              </button>
+                              <Link to={`/projects/${t.project_id}`}
+                                className="px-2.5 py-1 text-ink-soft hover:text-accent">
+                                Ouvrir le projet →
+                              </Link>
+                            </div>
+                          )}
                         </div>
                       </li>
                     ))}
                   </ul>
                   <p className="text-xs text-ink-faint mt-2">
-                    Ce que les veilles de tes projets ont trouvé ces 3 derniers jours. Garder l'ajoute au projet ; écarter apprend à la veille ce qui ne t'intéresse pas.
+                    Ce que les veilles de tes projets ont trouvé ces 3 derniers jours. La note est écrite par l'IA dans le projet ; garder l'y range ; écarter apprend à la veille ce qui ne t'intéresse pas.
                   </p>
                 </section>
               )}
@@ -334,7 +401,7 @@ export const Assistant = () => {
                 </section>
               )}
 
-              <TaJournee />
+              <TaJournee key={versionJournee} />
 
               <section className="mt-12">
                 <p className="kicker mb-1">Les veilles du café</p>

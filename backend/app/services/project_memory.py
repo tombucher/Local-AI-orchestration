@@ -207,8 +207,10 @@ async def build_project_memory(
         for title in liked_titles:
             vocabulary += _significant_words(title)
     if disliked_titles:
+        raisons = {r.title: r.user_notes for r in disliked if r.user_notes}
         lines.append("A écarté ces résultats (hors-sujet, à ne pas reproduire) : "
-                     + " ; ".join(f"« {t} »" for t in disliked_titles))
+                     + " ; ".join(f"« {t} »" + (f" (sa raison : {raisons[t]})" if t in raisons else "")
+                                  for t in disliked_titles))
 
     # --- Réglages explicites de la veille -----------------------------------
     if topic is not None:

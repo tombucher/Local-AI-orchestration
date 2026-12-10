@@ -294,3 +294,44 @@ def test_une_trouvaille_perimee_ne_sert_pas_au_cafe():
     assert not cafe.perimee(r("Un article de juillet", "Publié le 6 juillet 2026."), jour)  # pas une échéance
     assert cafe.perimee(r("x", deadline=datetime(2026, 12, 1, tzinfo=timezone.utc)), jour)
     assert not cafe.perimee(r("x", "clos le 1/12/2026", deadline=datetime(2027, 1, 5, tzinfo=timezone.utc)), jour)
+
+
+@pytest.mark.asyncio
+async def test_trancher_une_trouvaille_de_projet(client, auth_headers, db_session):
+    from app.models.assistant import PropositionAssistant
+    from app.models.task import Task
+    from app.models.veille_result import VeilleResultStatus
+    from app.models.veille_topic import VeilleScope
+    r = await client.post("/api/v1/projects/", json={"name": "Bulletin", "type": "personal"}, headers=auth_headers)
+    projet_id = r.json()["id"]
+    veille = VeilleTopic(project_id=projet_id, name="Imprimeurs", scope=VeilleScope.NEWS, keywords=["a"])
+    db_session.add(veille)
+    await db_session.flush()
+    bonne, mauvaise = (VeilleResult(topic_id=veille.id, result_type=VeilleResultType.NEWS_ARTICLE, title=t,
+                                    relevance_score=80, url="https://exemple.org/x", ai_summary=f"À propos de {t}")
+                       for t in ("Imprimerie coopérative", "Google Fonts"))
+    db_session.add_all([bonne, mauvaise])
+    await db_session.commit()
+
+    # « Pas utile », avec sa raison : la veille la lira
+    r = await client.post(f"/api/v1/cafe/trouvailles/{mauvaise.id}/ecarter", headers=auth_headers,
+                          json={"raison": "  une page de polices, pas une ressource  "})
+    assert r.status_code == 204
+    await db_session.refresh(mauvaise)
+    assert mauvaise.status == VeilleResultStatus.DISMISSED
+    assert mauvaise.user_notes == "une page de polices, pas une ressource"
+
+    # « Prépare-moi quelque chose » : une note dans le projet, partie de la trouvaille
+    r = await client.post(f"/api/v1/cafe/trouvailles/{bonne.id}/preparer", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    tache = await db_session.get(Task, r.json()["tache_id"])
+    assert tache.project_id == projet_id and "Imprimerie coopérative" in tache.title
+    assert "https://exemple.org/x" in tache.description and "premier pas" in tache.description
+    await db_session.refresh(bonne)
+    assert bonne.status == VeilleResultStatus.SAVED and bonne.task_id == tache.id
+    action = (await db_session.execute(select(PropositionAssistant))).scalars().one()
+    assert action.source == "action" and action.reponse == "oui" and action.tache_preparee_id == tache.id
+    # deux clics : la même tâche ; et ce qui n'est pas à lui : 404
+    again = await client.post(f"/api/v1/cafe/trouvailles/{bonne.id}/preparer", headers=auth_headers)
+    assert again.json()["tache_id"] == tache.id
+    assert (await client.post("/api/v1/cafe/trouvailles/999999/ecarter", headers=auth_headers, json={})).status_code == 404

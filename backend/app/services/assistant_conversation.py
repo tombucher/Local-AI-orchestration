@@ -581,3 +581,72 @@ async def lancer_action(db: AsyncSession, user_id: int, proposition_id: int):
     journee = await db.get(JourneeAssistant, proposition.journee_id)
     await _ajouter(journee, "assistant", "Je m'y mets. Tu trouveras le résultat dans la tâche quand ce sera prêt.")
     return tache
+
+
+# ------------------------------------------- depuis une trouvaille du café --
+
+def consigne_de_trouvaille(resultat, projet: Project) -> str:
+    lignes = [f"Trouvaille de la veille du projet « {projet.name} » :", f"- {resultat.title}"]
+    if resultat.url:
+        lignes.append(f"- lien : {resultat.url}")
+    if resultat.ai_summary or resultat.description:
+        lignes.append(f"- résumé : {(resultat.ai_summary or resultat.description)[:600]}")
+    for point in (resultat.key_points or [])[:4]:
+        lignes.append(f"- {str(point)[:200]}")
+    if resultat.relevance_reason:
+        lignes.append(f"- pourquoi la veille l'a retenue : {resultat.relevance_reason[:300]}")
+    lignes.append("")
+    lignes.append("Écris une note courte (trois paragraphes au plus) : ce que c'est, ce que ça peut apporter "
+                  "concrètement au projet, et un premier pas faisable en moins d'une heure. Tiens-t'en à ce qui "
+                  "est écrit ici et à ce que tu sais du projet (tu n'as pas ouvert le lien : ne dis pas l'avoir "
+                  "consulté) ; si quelque chose est incertain, dis-le.")
+    return "\n".join(lignes)
+
+
+async def preparer_depuis_trouvaille(db: AsyncSession, user_id: int, resultat_id: int):
+    """« Prépare-moi quelque chose » sous une trouvaille de projet : l'IA écrit une
+    note dans le projet, à partir de la trouvaille. C'est une action acceptée
+    d'office (il a cliqué), visible dans la conversation du jour."""
+    from app.models.task import Task, TaskStatus, TaskType
+    from app.models.veille_result import VeilleResult, VeilleResultStatus
+    from app.models.veille_topic import VeilleTopic
+    ligne = (await db.execute(
+        select(VeilleResult, Project).join(VeilleTopic, VeilleTopic.id == VeilleResult.topic_id)
+        .join(Project, Project.id == VeilleTopic.project_id)
+        .where(VeilleResult.id == resultat_id, Project.user_id == user_id)
+    )).unique().first()
+    if ligne is None:
+        raise LookupError("trouvaille introuvable")
+    resultat, projet = ligne
+    if resultat.task_id:
+        deja = await db.get(Task, resultat.task_id)
+        if deja is not None:
+            return deja
+    occupee = await a.preparation_en_cours(db, user_id)
+    if occupee is not None:
+        raise PermissionError(f"l'IA prépare déjà « {occupee.title} » : un seul travail à la fois")
+
+    journee = await _journee(db, user_id)
+    consigne = consigne_de_trouvaille(resultat, projet)
+    geste = f"Partir de « {resultat.title[:150]} »"
+    action = PropositionAssistant(
+        user_id=user_id, journee_id=journee.id, project_id=projet.id, raison=None, geste=geste[:200],
+        duree=label_duree(10), qui="ia", ia_peut_preparer=consigne[:MAX_MESSAGE], source="action",
+    )
+    _appliquer_reponse(action, "oui", "")
+    db.add(action)
+    await db.flush()
+    tache = Task(
+        project_id=projet.id, title=f"Préparé par l'assistant : {geste}"[:255], description=consigne,
+        task_type=TaskType.DOCUMENT_WRITING, status=TaskStatus.READY,
+        task_metadata={"assistant": True, "proposition_id": action.id, "veille_result_id": resultat.id},
+    )
+    db.add(tache)
+    await db.flush()
+    action.tache_preparee_id = tache.id
+    resultat.status, resultat.task_created, resultat.task_id = VeilleResultStatus.SAVED, True, tache.id
+    await _ajouter(journee, "assistant",
+                   f"Depuis le café : je pars de « {resultat.title[:120]} » pour {projet.name}. "
+                   "Tu trouveras la note dans le projet quand ce sera prêt.", action_id=action.id)
+    await db.flush()
+    return tache

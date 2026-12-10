@@ -1551,7 +1551,7 @@ Requêtes :"""
 
             # Titres des résultats écartés récents = exemples de hors-sujet
             dismissed_stmt = (
-                select(VeilleResult.title)
+                select(VeilleResult.title, VeilleResult.user_notes)
                 .where(
                     VeilleResult.topic_id == veille_topic.id,
                     VeilleResult.status == VeilleResultStatus.DISMISSED,
@@ -1559,11 +1559,12 @@ Requêtes :"""
                 .order_by(VeilleResult.updated_at.desc())
                 .limit(5)
             )
-            dismissed = (await self.db.execute(dismissed_stmt)).scalars().all()
+            dismissed = (await self.db.execute(dismissed_stmt)).all()
             if dismissed:
+                # Avec sa raison quand il l'a donnée (« Pas utile » au café)
                 parts.append(
                     "exemples de résultats JUGÉS HORS-SUJET par l'utilisateur : "
-                    + " ; ".join(f"« {t} »" for t in dismissed)
+                    + " ; ".join(f"« {t} »" + (f" (sa raison : {n})" if n else "") for t, n in dismissed)
                 )
             if parts:
                 refinement_context = (

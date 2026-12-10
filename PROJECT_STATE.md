@@ -20,6 +20,10 @@ Constat : le café ne montrait que ses 3 veilles (une par jour : rien le jeudi),
 - Chaque trouvaille « Pour tes projets » se tranche : **Garder pour <projet>** (statut saved : le projet la retient, la veille apprend ce registre), **Pas utile** (dismissed : la veille apprend à ne plus la servir), **Ouvrir le projet**. Une trouvaille tranchée ne revient plus au café.
 - `cafe.perimee` : date limite passée, ou, pour un appel / une candidature / un marché, toutes les dates citées dans le titre ou le résumé sont passées (la date limite n'est enregistrée que pour 4 trouvailles sur 499). Appliqué au café et aux trouvailles des projets. L'appel d'offres « signalétique » (publié le 6/07, clos le 16/09) ne remonte plus.
 
+### « Prépare-moi une note » et « Pas utile, parce que… »
+- `POST /cafe/trouvailles/{id}/preparer` (`conversation.preparer_depuis_trouvaille`) : une action de l'IA acceptée d'office, une tâche de rédaction dans le projet (consigne tirée de la trouvaille : ce que c'est, ce que ça apporte, un premier pas < 1 h), un message dans la conversation du jour ; la trouvaille passe en « gardée ». Un seul travail à la fois (409 sinon). Essai : note pertinente en ~40 s.
+- `POST /cafe/trouvailles/{id}/ecarter {raison}` : la raison (raccourcis « Hors sujet », « Pas une vraie ressource »… ou ses mots) va dans `user_notes` ; la veille la lit au prochain passage (exemples hors-sujet « (sa raison : …) » dans `unified_orchestrator` et le carnet de projet `project_memory`).
+
 ## 🗓 10 décembre 2026 — lot 3 : l'app « Atelier » dans la barre des menus
 
 Tom : « l'orchestrateur tourne en arrière-plan, ça devient mon back, mais mon front est une simple conversation ».

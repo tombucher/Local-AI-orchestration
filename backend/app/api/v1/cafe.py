@@ -178,6 +178,56 @@ async def idees(current_user: User = Depends(get_current_user), db: AsyncSession
             for i in sortie]
 
 
+class Ecarter(BaseModel):
+    raison: Optional[str] = Field(default=None, max_length=300)
+
+
+class Preparation(BaseModel):
+    tache_id: int
+    titre: str
+    statut: str
+
+
+async def _trouvaille_de(db: AsyncSession, user_id: int, resultat_id: int):
+    from app.models.veille_result import VeilleResult
+    resultat = (await db.execute(
+        select(VeilleResult).join(VeilleTopic, VeilleTopic.id == VeilleResult.topic_id)
+        .join(Project, Project.id == VeilleTopic.project_id)
+        .where(VeilleResult.id == resultat_id, Project.user_id == user_id)
+    )).unique().scalar_one_or_none()
+    if resultat is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Trouvaille introuvable")
+    return resultat
+
+
+@router.post("/trouvailles/{resultat_id}/ecarter", status_code=status.HTTP_204_NO_CONTENT)
+async def ecarter(resultat_id: int, corps: Ecarter, current_user: User = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)):
+    """« Pas utile », avec la raison s'il la donne : la veille la lit au prochain passage."""
+    from app.models.veille_result import VeilleResultStatus
+    resultat = await _trouvaille_de(db, current_user.id, resultat_id)
+    resultat.status = VeilleResultStatus.DISMISSED
+    raison = " ".join((corps.raison or "").split())
+    if raison:
+        resultat.user_notes = raison
+    await db.commit()
+
+
+@router.post("/trouvailles/{resultat_id}/preparer", response_model=Preparation)
+async def preparer(resultat_id: int, current_user: User = Depends(get_current_user),
+                   db: AsyncSession = Depends(get_db)):
+    """« Prépare-moi quelque chose » : l'interface lance ensuite la génération."""
+    from app.services import assistant_conversation as conversation
+    try:
+        tache = await conversation.preparer_depuis_trouvaille(db, current_user.id, resultat_id)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Trouvaille introuvable")
+    except PermissionError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+    await db.commit()
+    return Preparation(tache_id=tache.id, titre=tache.title, statut=tache.status.value)
+
+
 @router.post("/modeles/{cle}", response_model=VeilleCafe, status_code=status.HTTP_201_CREATED)
 async def activer_modele(cle: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
