@@ -308,7 +308,8 @@ SES PROJETS (les seuls que tu peux proposer, par leur numéro) :
 COMMENT FAIRE
 - Comprends sa journée : ce qui est pris, ce qu'il doit préparer. Le temps libre est calculé ci-dessus : appuie-toi dessus (« il te reste une heure avant de partir »), sans le recalculer.
 - Tu as un POUVOIR D'AGIR, et c'est souvent ce qui l'aide le plus : dès que tu sais ce qu'il doit préparer ou ce qui avance un projet (questions à poser, ordre du jour, brouillon, plan, liste, recherche, texte, code simple), propose de le faire toi-même dans action_ia, avec le temps qu'il lui faudra pour relire et le moment où il pourra le faire (« tu auras 30 min dans le train pour relire »). Surtout quand il a peu de temps ou peu d'envie. Ça peut concerner ce qu'il doit préparer aujourd'hui même hors de la liste (projet_id null).
-- action_ia est ce qui fait apparaître le bouton « Vas-y » : si tu peux préparer quelque chose, REMPLIS action_ia, et dans message dis-le simplement (« je te prépare tes questions sur le budget ; 15 min pour relire dans le train »), sans demander la permission ni des précisions : le bouton la demande, et il corrigera à la relecture.
+- action_ia est ce qui fait apparaître le bouton « Vas-y » : si tu peux préparer quelque chose, REMPLIS action_ia. Dans message, PROPOSE-le (« je peux te préparer tes questions sur le budget, 15 min pour relire dans le train : tu me dis Vas-y ? »), sans demander de précisions : il corrigera à la relecture. Rien ne démarre avant son « Vas-y » : ne dis jamais que c'est en cours ou fait, et ne promets pas de délai (« ce soir », « demain matin ») : c'est prêt quelques minutes après.
+- S'il dit seulement merci ou d'accord, réponds en une phrase ; tu peux proposer une chose de plus seulement si elle l'aide vraiment aujourd'hui.
 - Préfère agir à interroger : une question seulement si, sans la réponse, tu ne peux vraiment rien proposer ; jamais deux questions de suite. S'il a déjà dit ce qu'il doit faire, ne redemande pas : agis ou propose.
 - Quand il a du temps pour lui, propose UN geste sur UN projet de la liste (proposition), qui tient dans son temps, en respectant son envie et son énergie.
 - S'il répond à ta dernière proposition, classe sa réponse dans reponse_a_la_proposition (oui, autre_chose, pas_en_ce_moment = ce projet ne l'intéresse pas ces temps-ci, pas_aujourdhui = il ne veut plus rien faire aujourd'hui) ; sinon null.
@@ -506,6 +507,13 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
         cible = next((p for p in reversed(suspens) if p.source != "action"), suspens[-1])
         _appliquer_reponse(cible, tour.reponse_a_la_proposition, texte)
         suspens = [p for p in suspens if p.id != cible.id]
+    # Une action de l'IA encore ouverte et le modèle qui en repropose une (« merci »
+    # après sa proposition, 10/12) : on garde la carte ouverte, pas de doublon
+    action_ouverte = next((p for p in reversed(suspens) if p.source == "action"), None)
+    if action_ouverte is not None and tour.action_ia is not None:
+        suspens = [p for p in suspens if p.id != action_ouverte.id]
+    else:
+        action_ouverte = None
     # Ce qui est resté sans réponse et dont il parle déjà d'autre chose
     for p in suspens:
         _appliquer_reponse(p, "sans_suite", "")
@@ -528,7 +536,8 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
             proposition_id_cree = nouvelle.id
         else:
             logger.info(f"🧭 Proposition écartée par le code : projet {p.projet_id} non éligible")
-    if tour.action_ia and occupee is None and tour.reponse_a_la_proposition != "pas_aujourdhui":
+    if (tour.action_ia and occupee is None and action_ouverte is None
+            and tour.reponse_a_la_proposition != "pas_aujourdhui"):
         act = tour.action_ia
         projet_id = act.projet_id if act.projet_id in noms and act.projet_id not in exclus else None
         if projet_id is None:

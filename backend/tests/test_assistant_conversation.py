@@ -356,3 +356,17 @@ async def test_ne_pas_inscrire_et_calendrier_qui_refuse(client, auth_headers, db
     assert r.json()["calendrier"]["a_inscrire"] == []
     faux.reponses.append(tour("Bien."))
     assert (await parler(client, auth_headers, "Rien d'autre.")).json()["calendrier"]["a_inscrire"] == []
+
+
+@pytest.mark.asyncio
+async def test_merci_apres_une_action_ne_la_double_pas(client, auth_headers, db_session, faux):
+    action = {"projet_id": None, "titre": "Trame de la présentation", "consigne": "Une trame.", "relecture_min": 15}
+    faux.reponses.append(tour("Je peux te préparer une trame : tu me dis Vas-y ?", intention="agir", action_ia=action))
+    etat = (await parler(client, auth_headers, "Je dois préparer la présentation du studio.")).json()
+    premiere = etat["fil"][-1]["action"]
+    faux.reponses.append(tour("Avec plaisir : clique sur Vas-y.", intention="agir", action_ia=action))
+    etat = (await parler(client, auth_headers, "super merci!")).json()
+    # pas de deuxième carte ; la première reste ouverte
+    assert etat["fil"][-1]["action"] is None
+    assert (await db_session.get(PropositionAssistant, premiere["id"])).reponse is None
+

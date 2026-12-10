@@ -15,6 +15,7 @@ Tom : « l'orchestrateur tourne en arrière-plan, ça devient mon back, mais mon
 - `/conversation` (frontend) : la conversation seule, avec une ligne pour le café. Les liens vers le reste de l'outil s'ouvrent dans le navigateur ; la page se rafraîchit quand on rouvre la fenêtre après 2 min. Après la connexion, on revient à la page demandée (plus toujours au tableau de bord).
 - `lancer.sh` compile si besoin, installe dans `~/Library/Application Support/Atelier/Atelier.app`, remplace une version plus ancienne qui tourne encore (`version` dans `/etat`). Journal : `~/Library/Logs/Atelier/atelier.log`.
 - Pas de widget du bureau : il faudrait Xcode, et un widget ne permet pas de taper du texte.
+- Premier essai de Tom dans la fenêtre : à son « super merci », l'assistant a écrit « je te prépare… tu le recevras ce soir » alors que rien ne démarre sans « Vas-y » (et c'est prêt en quelques minutes). La consigne dit désormais de PROPOSER, sans délai inventé ; à un simple merci, une phrase. Et une action encore ouverte n'est plus doublée quand le modèle la repropose.
 
 ## 🗓 10 décembre 2026 — l'assistant lit le calendrier du Mac, puis demande
 
