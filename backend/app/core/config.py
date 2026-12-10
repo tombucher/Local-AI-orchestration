@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     # le jeton évite les limitations de débit.
     ARENA_ACCESS_TOKEN: str = ""
 
-    # Calendrier du Mac (mac/calendrier, lancé par atelier.command). Jeton vide = désactivé.
+    # Calendrier du Mac (mac/atelier, lancé par atelier.command). Jeton vide = désactivé.
     CALENDRIER_HOST: str = "http://host.docker.internal:8765"
     CALENDRIER_TOKEN: str = ""
 

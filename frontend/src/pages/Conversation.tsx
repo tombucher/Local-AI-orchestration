@@ -1,0 +1,69 @@
+/**
+ * La conversation seule (lot 3) : ce que montre la petite fenêtre de l'app
+ * « Atelier » dans la barre des menus. L'orchestrateur tourne derrière ; ici,
+ * seulement le fil avec l'assistant, et une ligne pour le café du matin.
+ * Les liens vers le reste de l'outil s'ouvrent dans le navigateur (l'app
+ * s'en charge).
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Coffee } from 'lucide-react';
+import { TaJournee } from '../components/assistant/TaJournee';
+import { cafeApi } from '../services/cafeApi';
+import { Cafe } from '../types/cafe.types';
+
+export const Conversation = () => {
+  const [cafe, setCafe] = useState<Cafe | null>(null);
+  const [version, setVersion] = useState(0);
+  const chargee = useRef(Date.now());
+
+  useEffect(() => {
+    cafeApi.lire().then(setCafe).catch(() => undefined);
+  }, [version]);
+
+  // L'app rouvre la fenêtre : on rafraîchit si la page date de plus de 2 min
+  useEffect(() => {
+    const ouverture = () => {
+      if (Date.now() - chargee.current > 2 * 60 * 1000) {
+        chargee.current = Date.now();
+        setVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener('atelier-ouverture', ouverture);
+    return () => window.removeEventListener('atelier-ouverture', ouverture);
+  }, []);
+
+  // Un lien vers le reste de l'outil s'ouvre à côté (dans le navigateur, depuis l'app)
+  useEffect(() => {
+    const clic = (e: MouseEvent) => {
+      const lien = (e.target as HTMLElement).closest('a');
+      if (!lien?.href) return;
+      const url = new URL(lien.href, window.location.href);
+      if (url.pathname === '/conversation') return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.open(url.href, '_blank');
+    };
+    document.addEventListener('click', clic, true);
+    return () => document.removeEventListener('click', clic, true);
+  }, []);
+
+  const aujourdhui = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return (
+    <div className="min-h-screen bg-paper px-5 py-4">
+      <header className="flex items-baseline justify-between border-b border-ink-line pb-2 mb-4">
+        <h1 className="font-display text-xl text-ink">Atelier</h1>
+        <span className="text-xs text-ink-faint first-letter:uppercase">{aujourdhui}</span>
+      </header>
+      {cafe && cafe.trouvailles.length > 0 && (
+        <Link to="/assistant" className="mb-4 flex items-center gap-2 text-sm text-ink-soft hover:text-accent">
+          <Coffee className="w-4 h-4" />
+          Le café : {cafe.trouvailles.length} trouvaille{cafe.trouvailles.length > 1 ? 's' : ''}
+          {cafe.veilles_du_jour.length > 0 && ` (${cafe.veilles_du_jour.map((v) => v.nom).join(', ')})`}
+        </Link>
+      )}
+      <TaJournee key={version} compact />
+    </div>
+  );
+};

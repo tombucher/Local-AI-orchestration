@@ -8,7 +8,7 @@ Mise à jour : 9 décembre 2026.
 orchestrateur-ia/
 ├── .env.example            # Variables d'environnement (copier en .env)
 ├── atelier.command         # Ouvrir l'atelier d'un double-clic (Docker, Ollama, services, migrations, pont Calendrier)
-├── mac/calendrier/         # Pont avec l'app Calendrier (Swift + EventKit, 127.0.0.1:8765, jeton CALENDRIER_TOKEN)
+├── mac/atelier/            # App « Atelier » : icône de la barre des menus (la conversation) + pont Calendrier (EventKit, 127.0.0.1:8765)
 ├── docker-compose.yml      # postgres, searxng, backend, frontend, db-backup (+ open-webui, profil chat)
 ├── db-backup/sauvegarde.sh # sauvegarde quotidienne : dump vérifié, purge après succès seulement
 ├── PROJECT_STATE.md        # État fonctionnel, sécurité, historique

@@ -24,6 +24,7 @@ import { TaskForm } from './pages/Tasks/TaskForm';
 import { Settings } from './pages/Settings';
 import { Resumes } from './pages/Resumes';
 import { Assistant } from './pages/Assistant';
+import { Conversation } from './pages/Conversation';
 import { BriefingNotifier } from './components/Layout/BriefingNotifier';
 
 function App() {
@@ -118,6 +119,16 @@ function App() {
           element={
             <ProtectedRoute>
               <ProjectMoodboard />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* La conversation seule, pour la fenêtre de la barre des menus (lot 3) */}
+        <Route
+          path="/conversation"
+          element={
+            <ProtectedRoute>
+              <Conversation />
             </ProtectedRoute>
           }
         />

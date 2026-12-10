@@ -265,7 +265,8 @@ const TempsLibre = ({ etat, onChange }: { etat: Aujourdhui; onChange: (a: Aujour
   );
 };
 
-export const TaJournee = () => {
+/** compact : dans la petite fenêtre de la barre des menus (page /conversation) */
+export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   const [etat, setEtat] = useState<Aujourdhui | null>(null);
   const [texte, setTexte] = useState('');
   const [attente, setAttente] = useState(false);
@@ -297,8 +298,8 @@ export const TaJournee = () => {
   if (!etat) return null;
   const envoyer = () => texte.trim() && !attente && parler({ texte: texte.trim() });
   return (
-    <section className="mt-12">
-      <p className="kicker mb-3">Ta journée</p>
+    <section className={compact ? '' : 'mt-12'}>
+      {!compact && <p className="kicker mb-3">Ta journée</p>}
       {!etat.modele_disponible && (
         <p className="mb-4 border border-warning px-3 py-2 text-sm text-warning">
           Le modèle local ne répond pas : Ollama est sans doute éteint. Lance <code>atelier.command</code> (ou l'app Ollama) puis recharge la page.

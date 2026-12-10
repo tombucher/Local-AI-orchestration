@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>local.atelier.calendrier</string>
+	<string>local.atelier</string>
 	<key>CFBundleExecutable</key>
-	<string>calendrier-atelier</string>
+	<string>Atelier</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>
@@ -15,9 +15,14 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>CFBundleDisplayName</key>
-	<string>Calendrier de l'atelier</string>
+	<string>Atelier</string>
 	<key>CFBundleName</key>
-	<string>Calendrier de l'atelier</string>
+	<string>Atelier</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>L'assistant de l'atelier lit ta journée et inscrit ce que tu lui racontes dans le calendrier « Atelier ».</string>
 	<key>NSCalendarsUsageDescription</key>

@@ -1,5 +1,5 @@
 """
-Le calendrier du Mac, par le petit serveur `mac/calendrier` (lancé par
+Le calendrier du Mac, par le petit serveur `mac/atelier` (lancé par
 atelier.command, à l'écoute sur le Mac seulement, protégé par CALENDRIER_TOKEN).
 
 Retour de Tom (10/12) : « avant tout il faut checker le calendrier puis me

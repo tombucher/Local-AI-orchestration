@@ -49,7 +49,7 @@ export interface CreneauAInscrire {
   quoi: string;
 }
 
-/** Le pont avec l'app Calendrier du Mac (mac/calendrier, lancé par atelier.command) */
+/** Le pont avec l'app Calendrier du Mac (mac/atelier, lancé par atelier.command) */
 export interface CalendrierDuMac {
   etat: 'inactif' | 'injoignable' | 'a_demander' | 'refuse' | 'autorise';
   a_inscrire: CreneauAInscrire[];

@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { LogIn } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { APP_NAME } from '../utils/constants';
@@ -35,11 +35,13 @@ export const Login = () => {
   });
 
   // Redirect si déjà authentifié
+  const location = useLocation();
+  const depuis = (location.state as { depuis?: string } | null)?.depuis;
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/dashboard');
+      navigate(depuis && depuis !== '/login' ? depuis : '/dashboard');
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, navigate, depuis]);
 
   // Clear error au montage
   useEffect(() => {

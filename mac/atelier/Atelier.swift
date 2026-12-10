@@ -1,6 +1,10 @@
-// Le pont entre l'atelier et l'app Calendrier du Mac.
+// Atelier : l'icône dans la barre des menus (lot 3) et le pont avec Calendrier.
 //
-// Le backend tourne dans Docker et ne peut pas lire Calendrier : ce petit
+// L'orchestrateur tourne derrière, dans Docker ; Tom ne voit qu'une
+// conversation. Un clic sur l'icône ouvre la page /conversation du frontend
+// dans une petite fenêtre.
+//
+// Le pont avec Calendrier : le backend tourne dans Docker et ne peut pas lire Calendrier : ce petit
 // serveur, lancé par atelier.command, le fait pour lui. Il n'écoute que sur le
 // Mac lui-même (127.0.0.1) et exige le jeton CALENDRIER_TOKEN de .env.
 //
@@ -12,14 +16,18 @@
 // supprimer sans toucher aux autres. Il ne modifie ni ne supprime rien.
 //
 // Compilation (atelier.command s'en charge) :
-//   swiftc -O -swift-version 5 Calendrier.swift -o build/calendrier-atelier \
+//   swiftc -O -swift-version 5 Atelier.swift -o build/Atelier.app/Contents/MacOS/Atelier \
 //     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
 
+import AppKit
 import EventKit
 import Foundation
 import Network
+import ServiceManagement
+import WebKit
 
 let NOM_DU_CALENDRIER = "Atelier"
+let VERSION = 2   // lancer.sh remplace une app plus ancienne qui tourne encore
 let magasin = EKEventStore()
 let file = DispatchQueue(label: "atelier.calendrier")
 let iso: ISO8601DateFormatter = {
@@ -41,15 +49,6 @@ func etatDeLAcces() -> String {
     case .notDetermined: return "a_demander"
     default: return "refuse"   // refusé, restreint, ou écriture seule
     }
-}
-
-func demanderLAcces() {
-    let fini = DispatchSemaphore(value: 0)
-    magasin.requestFullAccessToEvents { accorde, erreur in
-        journal(accorde ? "accès à Calendrier accordé" : "accès refusé \(erreur?.localizedDescription ?? "")")
-        fini.signal()
-    }
-    fini.wait()
 }
 
 // MARK: - Lecture et écriture
@@ -157,7 +156,7 @@ func repondre(_ connexion: NWConnection, _ code: Int, _ objet: Any) {
 func traiter(_ r: Requete, jeton: String) -> (Int, Any) {
     guard r.entetes["x-atelier-token"] == jeton else { return (401, ["erreur": "jeton manquant ou faux"]) }
     if r.methode == "GET" && r.chemin == "/etat" {
-        return (200, ["acces": etatDeLAcces(), "calendrier": NOM_DU_CALENDRIER])
+        return (200, ["acces": etatDeLAcces(), "calendrier": NOM_DU_CALENDRIER, "app": "atelier", "version": VERSION])
     }
     guard etatDeLAcces() == "autorise" else {
         return (403, ["erreur": "accès à Calendrier non accordé", "acces": etatDeLAcces()])
@@ -200,6 +199,131 @@ func recevoir(_ connexion: NWConnection, _ tampon: Data, jeton: String) {
     }
 }
 
+// MARK: - L'icône dans la barre des menus
+
+/// Un clic : la conversation, dans une petite fenêtre. Clic droit : le menu.
+/// La page affichée est /conversation du frontend ; tout lien vers le reste
+/// de l'outil s'ouvre dans le navigateur.
+final class Barre: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+    let adresse: URL
+    var item: NSStatusItem!
+    let fenetre = NSPopover()
+    var vue: WKWebView!
+
+    init(adresse: URL) { self.adresse = adresse }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = menuEdition()   // sans lui, ni copier ni coller dans le champ
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()   // la connexion est gardée d'une fois sur l'autre
+        vue = WKWebView(frame: NSRect(x: 0, y: 0, width: 420, height: 640), configuration: config)
+        vue.navigationDelegate = self
+        vue.uiDelegate = self
+        vue.load(URLRequest(url: adresse))
+        let controleur = NSViewController()
+        controleur.view = vue
+        fenetre.contentViewController = controleur
+        fenetre.contentSize = NSSize(width: 420, height: 640)
+        fenetre.behavior = .transient
+        fenetre.animates = false
+
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let bouton = item.button {
+            bouton.image = NSImage(systemSymbolName: "cup.and.saucer", accessibilityDescription: "Atelier")
+            bouton.action = #selector(clic(_:))
+            bouton.target = self
+            bouton.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+    }
+
+    func menuEdition() -> NSMenu {
+        let principal = NSMenu()
+        let app = NSMenuItem()
+        app.submenu = NSMenu()
+        app.submenu?.addItem(withTitle: "Quitter Atelier", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edition = NSMenuItem()
+        edition.submenu = NSMenu(title: "Édition")
+        for (titre, action, touche) in [("Annuler", "undo:", "z"), ("Couper", "cut:", "x"), ("Copier", "copy:", "c"),
+                                        ("Coller", "paste:", "v"), ("Tout sélectionner", "selectAll:", "a")] {
+            edition.submenu?.addItem(withTitle: titre, action: Selector(action), keyEquivalent: touche)
+        }
+        principal.addItem(app)
+        principal.addItem(edition)
+        return principal
+    }
+
+    @objc func clic(_ bouton: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp { montrerLeMenu(); return }
+        if fenetre.isShown { fenetre.performClose(nil); return }
+        NSApp.activate(ignoringOtherApps: true)
+        fenetre.show(relativeTo: bouton.bounds, of: bouton, preferredEdge: .minY)
+        fenetre.contentViewController?.view.window?.makeKey()
+        // La page se met à jour si elle date un peu (nouvelle journée, bilan du soir…)
+        vue.evaluateJavaScript("window.dispatchEvent(new Event('atelier-ouverture'))")
+    }
+
+    func montrerLeMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Ouvrir l'atelier complet", action: #selector(ouvrirLAtelier), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Recharger la conversation", action: #selector(recharger), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let session = menu.addItem(withTitle: "Ouvrir à l'ouverture de session", action: #selector(basculerSession), keyEquivalent: "")
+        session.target = self
+        session.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(withTitle: "Calendrier : \(texteDeLAcces())", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quitter Atelier", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    func texteDeLAcces() -> String {
+        switch etatDeLAcces() {
+        case "autorise": return "accès accordé"
+        case "a_demander": return "accès à demander"
+        default: return "accès refusé (Réglages Système)"
+        }
+    }
+
+    @objc func ouvrirLAtelier() {
+        if let racine = URL(string: "/assistant", relativeTo: adresse) { NSWorkspace.shared.open(racine.absoluteURL) }
+    }
+
+    @objc func recharger() { vue.load(URLRequest(url: adresse)) }
+
+    @objc func basculerSession() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            journal("ouverture de session : \(error.localizedDescription)")
+            SMAppService.openSystemSettingsLoginItems()
+        }
+    }
+
+    /// Les liens qui sortent de la conversation s'ouvrent dans le navigateur
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, action.navigationType == .linkActivated,
+           !(url.host == adresse.host && ["/conversation", "/login"].contains(url.path)) {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { NSWorkspace.shared.open(url) }
+        return nil
+    }
+}
+
 // MARK: - Démarrage
 
 let env = ProcessInfo.processInfo.environment
@@ -208,11 +332,7 @@ guard let jeton = env["CALENDRIER_TOKEN"], jeton.count >= 16 else {
     exit(1)
 }
 let port = NWEndpoint.Port(rawValue: UInt16(env["CALENDRIER_PORT"] ?? "8765") ?? 8765)!
-
-// « --demander » : au premier lancement, macOS affiche la demande d'accès
-if CommandLine.arguments.contains("--demander") && etatDeLAcces() == "a_demander" {
-    demanderLAcces()
-}
+let adresse = URL(string: env["ATELIER_URL"] ?? "http://localhost:5173/conversation")!
 
 let parametres = NWParameters.tcp
 parametres.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
@@ -230,4 +350,16 @@ ecoute.stateUpdateHandler = { etat in
     }
 }
 ecoute.start(queue: .global())
-dispatchMain()
+
+// Au premier lancement, macOS affiche la demande d'accès à Calendrier
+if etatDeLAcces() == "a_demander" {
+    magasin.requestFullAccessToEvents { accorde, _ in
+        journal(accorde ? "accès à Calendrier accordé" : "accès à Calendrier refusé")
+    }
+}
+
+let application = NSApplication.shared
+let barre = Barre(adresse: adresse)
+application.delegate = barre
+application.setActivationPolicy(.accessory)
+application.run()
