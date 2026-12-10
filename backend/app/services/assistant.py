@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 HORIZONS = {"jour": 1, "deux_jours": 2, "semaine": 5}
 LIBELLES_HORIZON = {"jour": "aujourd'hui", "deux_jours": "les deux prochains jours", "semaine": "la semaine"}
 DUREES_MIN = {"15 min": 15, "1 h": 60, "demi-journée": 210}
-REPONSES = ("oui", "autre_chose", "pas_en_ce_moment", "pas_aujourdhui")
+REPONSES = ("oui", "autre_chose", "pas_en_ce_moment", "pas_aujourdhui", "sans_suite")
 REFUS = ("autre_chose", "pas_en_ce_moment")
 BILANS = ("fait", "en_partie", "pas_fait")
 MISE_DE_COTE_JOURS = 14
@@ -577,7 +577,8 @@ async def repondre(db: AsyncSession, user_id: int, proposition_id: int, reponse:
     await db.flush()
 
     sortie = {"reponse": reponse, "contrainte": contrainte, "proposition": None, "fin": None}
-    if reponse == "oui":
+    # « oui », ou « non merci » à une action de l'IA : ni refus ni suite à chercher
+    if reponse in ("oui", "sans_suite"):
         return sortie
     if reponse == "pas_aujourdhui":
         journee.file = []
@@ -633,9 +634,17 @@ async def preparer(db: AsyncSession, user_id: int, proposition_id: int) -> Task:
         consigne = proposition.ia_peut_preparer or (proposition.geste if proposition.qui == "ia" else None)
         if not consigne:
             raise ValueError("rien que l'IA puisse préparer pour ce geste")
+        description = consigne
+        if proposition.source == "action":
+            # Proposée en conversation : ce qu'il a dit donne le contexte du travail
+            journee = await db.get(JourneeAssistant, proposition.journee_id)
+            paroles = [m["texte"] for m in (journee.fil or []) if m.get("role") == "tom"][-4:] if journee else []
+            if paroles:
+                description += "\n\nCe qu'il a dit à l'assistant ce matin :\n" + "\n".join(f"- {p}" for p in paroles)
         tache = Task(
-            project_id=proposition.project_id, title=f"Préparé par l'assistant : {consigne}"[:255],
-            description=consigne, task_type=TaskType.DOCUMENT_WRITING, status=TaskStatus.READY,
+            project_id=proposition.project_id,
+            title=f"Préparé par l'assistant : {proposition.geste if proposition.source == 'action' and proposition.geste else consigne}"[:255],
+            description=description, task_type=TaskType.DOCUMENT_WRITING, status=TaskStatus.READY,
             task_metadata={"assistant": True, "proposition_id": proposition.id},
         )
         db.add(tache)
@@ -652,6 +661,7 @@ async def bilan_a_faire(db: AsyncSession, user_id: int, now: Optional[datetime] 
         select(PropositionAssistant, JourneeAssistant.jour)
         .join(JourneeAssistant, JourneeAssistant.id == PropositionAssistant.journee_id)
         .where(PropositionAssistant.user_id == user_id, PropositionAssistant.reponse == "oui",
+               PropositionAssistant.source != "action",   # ce que l'IA a fait n'a pas de bilan à lui demander
                PropositionAssistant.bilan.is_(None), JourneeAssistant.jour >= ici.date() - timedelta(days=3))
         .order_by(PropositionAssistant.id)
     )).all()
@@ -678,7 +688,8 @@ async def faire_le_bilan(db: AsyncSession, user_id: int, proposition_id: int, bi
 async def acceptee_du_jour(db: AsyncSession, journee: JourneeAssistant) -> Optional[PropositionAssistant]:
     return (await db.execute(
         select(PropositionAssistant).where(PropositionAssistant.journee_id == journee.id,
-                                           PropositionAssistant.reponse == "oui")
+                                           PropositionAssistant.reponse == "oui",
+                                           PropositionAssistant.source != "action")
         .order_by(PropositionAssistant.id.desc()).limit(1)
     )).scalar_one_or_none()
 

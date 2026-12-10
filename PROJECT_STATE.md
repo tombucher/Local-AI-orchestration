@@ -8,10 +8,20 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 10 décembre 2026 — l'assistant devient une conversation
+
+Le formulaire « ta journée » (texte → horizon → envie → proposition) est remplacé par un fil de discussion (`services/assistant_conversation.py`, `POST /assistant/parler`, colonne `assistant_journees.fil`, migration `add_assistant_fil`).
+- **Un tour** : Tom écrit comme il veut. Le modèle rapide relève seulement les créneaux pris (jour aujourdhui/demain/autre, début, fin) ; le **code** calcule le temps libre (`calculer_libre` : de maintenant ou 9 h jusqu'à 19 h, moins ce qui est pris, 6 h au plus par jour). Le modèle des résumés répond ensuite avec ce temps « CALCULÉ » sous les yeux : une intention (agir, proposer, question, répondre), puis une action, une proposition ou une question, puis 2-3 phrases.
+- **Pouvoir d'agir** : `action_ia` = un titre court pour la carte + une consigne détaillée + le temps de relecture. « Vas-y » (`POST /assistant/propositions/{id}/lancer`) crée la tâche (consigne + ce que Tom a dit) et lance la génération ; « Non merci » la laisse de côté. Une seule à la fois : le code refuse une nouvelle action tant que la précédente n'est pas relue. Sans projet précis, elle va dans « Le café ».
+- **Le code garde la main** : projet inventé ou écarté refusé ; trois refus et il n'insiste plus ; les boutons sous une proposition (Oui, Autre chose, Pas en ce moment, Pas aujourd'hui) sont appliqués sans passer par le modèle ; une proposition laissée sans réponse devient `sans_suite`, pas un refus ; un message sans horaires n'efface pas les créneaux déjà relevés ; une correction du temps à la main reste la sienne pour la journée ; les « #222 » sont remplacés par le nom du projet ; modèle injoignable → 503 et rien d'enregistré.
+- **Pièges du modèle trouvés en vrai** (journée de Tom : départ 10 h, retour 21 h 30) : laissé calculer, qwen4 sans réflexion inventait « une fenêtre de 6 h 30 à 10 h » ; un champ facultatif du schéma est **sauté** (gemma sautait la liste des créneaux, qwen sautait `action_ia` en disant « je te prépare… ») → champs obligatoires, null permis ; sans borne de longueur, le message déroulait jusqu'à couper le JSON → `maxLength` et coupe à la dernière phrase entière ; gemma datait du lendemain → jour en choix fermé.
+- Bug corrigé au passage : l'API renvoie le statut de tâche en minuscules (`ready`) et l'interface comparait à `READY` : « Demander à l'IA de préparer » (étape 2) ne lançait jamais la génération.
+- Vérifié de bout en bout sur un compte jetable avec sa journée : 51 min libres justes, « je te prépare tes questions sur le budget du site », « Vas-y », fiche de questions générée en ~30 s. 423 tests.
+
 ## 🗓 10 décembre 2026 — premier essai de Tom : Ollama éteint, et l'envie d'une vraie conversation
 
 - Premier matin : Ollama était éteint. L'assistant s'est rabattu sans rien dire : 6 h « libres » pour une journée pleine (cours de 11 h 45 à 18 h, train, conseil municipal), et un projet choisi par la règle avec « une échéance arrive le 05/10 », une date passée. Désormais, `GET /assistant/aujourdhui` dit si le modèle répond (`modele_joignable`). La page affiche un avertissement, signale une journée qui n'a pas pu être lue et une proposition choisie sans le modèle. Une échéance passée est dite « en retard ».
-- Retour de Tom : il attendait une discussion, avec des questions moins normées, et un assistant qui propose d'agir lui-même (« j'avance sur X, tu auras 30 min pour vérifier »). Proposition de mode conversation en attente de son accord.
+- Retour de Tom : il attendait une discussion, avec des questions moins normées, et un assistant qui propose d'agir lui-même (« j'avance sur X, tu auras 30 min pour vérifier »). Accord donné : voir l'entrée ci-dessus.
 
 ## 🗓 9 décembre 2026 — lot 2, étape 2 : ta journée et UN projet
 

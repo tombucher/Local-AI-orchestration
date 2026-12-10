@@ -17,6 +17,14 @@ export const assistantApi = {
   repondre: async (id: number, r: { reponse?: ReponseAssistant; texte?: string }): Promise<ReponseRetenue> =>
     (await api.post<ReponseRetenue>(`/assistant/propositions/${id}/repondre`, r)).data,
 
+  /** Un tour de conversation : ce que j'écris, ou le bouton cliqué sous une proposition */
+  parler: async (corps: { texte?: string; reponse?: ReponseAssistant | 'sans_suite'; proposition_id?: number }): Promise<Aujourdhui> =>
+    (await api.post<Aujourdhui>('/assistant/parler', corps)).data,
+
+  /** « Vas-y » sous une action de l'IA */
+  lancer: async (id: number): Promise<{ tache_id: number; titre: string; statut: string }> =>
+    (await api.post(`/assistant/propositions/${id}/lancer`)).data,
+
   preparer: async (id: number): Promise<{ tache_id: number; titre: string; statut: string }> =>
     (await api.post(`/assistant/propositions/${id}/preparer`)).data,
 

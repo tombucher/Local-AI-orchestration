@@ -19,6 +19,7 @@ class JourneeAssistant(Base):
     envie = Column(Text, nullable=True)
     contraintes = Column(JSON, nullable=True)      # retenues des réponses en texte libre
     file = Column(JSON, nullable=True)             # propositions suivantes, déjà prêtes
+    fil = Column(JSON, nullable=True)              # la conversation : [{role, texte, at, proposition_id, action_id}]
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

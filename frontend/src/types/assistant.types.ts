@@ -28,9 +28,17 @@ export interface PropositionAssistant {
   tache_id: number | null;
   ia_peut_preparer: string | null;
   source: 'modele' | 'regle';
-  reponse: ReponseAssistant | null;
+  reponse: ReponseAssistant | 'sans_suite' | null;
   tache_preparee_id: number | null;
   bilan: Bilan | null;
+}
+
+export interface MessageAssistant {
+  role: 'tom' | 'assistant';
+  texte: string;
+  at: string | null;
+  proposition: PropositionAssistant | null;
+  action: PropositionAssistant | null;
 }
 
 export interface Aujourdhui {
@@ -41,6 +49,8 @@ export interface Aujourdhui {
   fin: string | null;
   correction: number;
   modele_disponible: boolean;
+  fil: MessageAssistant[];
+  ouverture: string;
 }
 
 export interface ReponseRetenue {

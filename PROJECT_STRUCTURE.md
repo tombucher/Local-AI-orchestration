@@ -28,7 +28,7 @@ backend/
 ├── requirements.txt           # dépendances runtime
 ├── requirements-dev.txt       # + pytest, pytest-asyncio, httpx, pytest-cov
 ├── pytest.ini                 # asyncio_mode=auto
-├── alembic/versions/          # 25 migrations (dernière : add_assistant)
+├── alembic/versions/          # 26 migrations (dernière : add_assistant_fil)
 ├── app/
 │   ├── main.py                # FastAPI, CORS (settings), handlers d'erreurs, scheduler
 │   ├── core/
@@ -71,6 +71,7 @@ backend/
 │       ├── project_summary.py       # résumé de projet par le modèle local (schéma JSON, empreinte des sources)
 │       ├── cafe.py                  # le café : une veille par jour, passage la veille au soir, idées du jour
 │       ├── assistant.py             # journée → temps libre, choix du modèle vérifié par le code, règle de repli
+│       ├── assistant_conversation.py # le fil : créneaux relevés, temps calculé par le code, une action ou une proposition par tour
 │       ├── llm_client.py            # génération code/texte (streaming, double passe thinking)
 │       ├── unified_orchestrator.py  # dispatch par type de tâche, veille, financements,
 │       │                            # veille visuelle, retry

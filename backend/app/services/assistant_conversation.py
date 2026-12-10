@@ -1,0 +1,441 @@
+"""L'assistant en conversation (retour de Tom, 10/12)
+
+Le formulaire (journée → horizon → envie → proposition) ne conversait pas.
+Ici, on parle : il raconte sa journée comme il veut ; le modèle des résumés
+répond en quelques phrases, pose UNE question quand il lui manque quelque chose,
+propose UN geste sur UN projet quand il a du temps, et surtout propose d'AGIR
+lui-même (« je prépare l'ordre du jour, tu auras 30 min dans le train pour
+relire ») : un bouton « Vas-y » lance le travail.
+
+Chaque tour est une réponse structurée ; le code garde la main sur ce qui
+compte : seulement de vrais projets éligibles, un temps libre jamais inventé
+(plafonné), un seul travail de l'IA à la fois, refus notés comme avant.
+"""
+import asyncio
+import logging
+import re
+from datetime import date, datetime, time as time_, timedelta, timezone
+from typing import Dict, List, Literal, Optional
+
+from ollama import Client
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.assistant import JourneeAssistant, PropositionAssistant
+from app.models.project import Project
+from app.services import assistant as a
+from app.services import cafe
+
+logger = logging.getLogger(__name__)
+
+MAX_HISTORIQUE = 14            # messages du fil donnés au modèle
+MAX_MESSAGE = 2000
+MAX_MESSAGE_MODELE = 480   # imposé au modèle : sans borne, il déroule jusqu'à couper son JSON
+SORTIE = 900
+
+OUVERTURE = "Bonjour ! Raconte-moi ta journée : ce que tu as à faire, ce qui t'attend, comment tu te sens."
+REPONSES_IMMEDIATES = {
+    "oui": "C'est parti. Je te demanderai ce soir où tu en es.",
+    "pas_aujourdhui": a.FIN_PAS_AUJOURDHUI,
+}
+LIBELLES_BOUTONS = {
+    "oui": "Oui", "autre_chose": "Autre chose", "pas_en_ce_moment": "Pas en ce moment",
+    "pas_aujourdhui": "Pas aujourd'hui", "sans_suite": "Non merci",
+}
+
+
+class PropositionTour(BaseModel):
+    projet_id: int
+    geste: str = Field(description="Le geste concret, une phrase")
+    duree_min: int = Field(description="Durée du geste pour lui, en minutes")
+    raison: str = Field(description="Pourquoi maintenant, une phrase")
+
+
+class ActionTour(BaseModel):
+    projet_id: Optional[int] = Field(default=None, description="Numéro du projet concerné, ou null si aucun ne correspond")
+    titre: str = Field(description="Ce qu'il verra sur la carte : 4 à 10 mots, sans jargon (« Tes questions sur le budget du site »)",
+                       json_schema_extra={"maxLength": 90})
+    consigne: str = Field(description="Ta consigne de travail détaillée : ce que tu vas préparer, pour qui, sous quelle forme")
+    relecture_min: int = Field(description="Le temps qu'il lui faudra pour relire, en minutes")
+
+
+class Tour(BaseModel):
+    # L'ordre compte : le modèle décide d'abord (intention), remplit ce qui va
+    # avec, puis écrit son message ; sinon il annonce « je peux préparer… » sans
+    # remplir action_ia, et le bouton « Vas-y » n'apparaît pas.
+    intention: Literal["agir", "proposer", "question", "repondre"] = Field(
+        description="agir = tu prépares toi-même quelque chose (action_ia) ; proposer = un projet de la liste (proposition) ; question = il te manque vraiment une information ; repondre = rien d'autre à faire")
+    # Obligatoires (null permis) : un champ facultatif, le modèle le saute
+    reponse_a_la_proposition: Optional[Literal["oui", "autre_chose", "pas_en_ce_moment", "pas_aujourdhui"]]
+    action_ia: Optional[ActionTour]
+    proposition: Optional[PropositionTour]
+    message: str = Field(description="Ta réponse, 2 ou 3 phrases courtes, en le tutoyant",
+                         json_schema_extra={"maxLength": MAX_MESSAGE_MODELE})
+
+    @field_validator("message")
+    @classmethod
+    def _message(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("message vide")
+        v = v[:MAX_MESSAGE]
+        # Coupé par la borne de longueur : on s'arrête à la dernière phrase entière
+        if v[-1] not in ".!?…»)" and re.search(r"[.!?…]", v):
+            v = v[: max(v.rfind(c) for c in ".!?…") + 1]
+        return v
+
+SCHEMA_TOUR = Tour.model_json_schema()
+
+
+# ------------------------------------------------- le temps, calculé par le code --
+# Sans phase de réflexion, le modèle compte mal les heures (10/12 : « une fenêtre
+# de 6 h 30 à 10 h », 3 h 30 libres à 8 h 56 pour un départ à 10 h). Le modèle
+# rapide relève seulement les créneaux pris ; le code fait l'arithmétique.
+
+DEBUT_DE_JOURNEE = time_(9, 0)
+
+
+class Creneau(BaseModel):
+    jour: Literal["aujourdhui", "demain", "autre"]
+    date: Optional[str] = Field(description="AAAA-MM-JJ seulement si jour = autre, sinon null")
+    debut: str = Field(description="HH:MM")
+    fin: str = Field(description="HH:MM")
+    quoi: str
+
+    @field_validator("debut", "fin")
+    @classmethod
+    def _heure(cls, v: str) -> str:
+        m = re.match(r"^\s*(\d{1,2})\s*[h:H]\s*(\d{0,2})\s*$", v or "")
+        if not m or int(m.group(1)) > 24 or int(m.group(2) or 0) > 59:
+            raise ValueError(f"heure illisible : {v}")
+        return f"{min(int(m.group(1)), 23):02d}:{int(m.group(2) or 0):02d}" if int(m.group(1)) < 24 else "23:59"
+
+
+class Creneaux(BaseModel):
+    creneaux: List[Creneau] = Field(description="Tous les créneaux où la personne est prise")
+    horizon: Optional[Literal["jour", "deux_jours", "semaine"]] = None
+
+    @field_validator("creneaux", mode="before")
+    @classmethod
+    def _lisibles(cls, v):
+        sortie = []
+        for c in (v or [])[:12]:
+            try:
+                sortie.append(Creneau.model_validate(c))
+            except ValidationError:
+                continue
+        return sortie
+
+
+SCHEMA_CRENEAUX = Creneaux.model_json_schema()
+
+
+def prompt_creneaux(paroles: List[str], now: datetime) -> str:
+    ici = cafe.maintenant_paris(now)
+    demain = ici.date() + timedelta(days=1)
+    return f"""Nous sommes {cafe.JOURS[ici.weekday()]} {ici.date().isoformat()}, il est {ici:%H:%M}. Demain = {cafe.JOURS[demain.weekday()]} {demain.isoformat()}.
+
+Ce que la personne a écrit sur son emploi du temps :
+\"\"\"{chr(10).join(paroles)}\"\"\"
+
+Relève UNIQUEMENT les créneaux où elle est prise ; jour = aujourdhui s'il s'agit d'aujourd'hui (c'est le cas si elle ne précise pas), demain, ou autre avec la date (rendez-vous, cours, réunions, trajets), avec début et fin en HH:MM.
+- « je pars vers 10 h » puis « j'y arriverai à 21 h 30 » : elle est prise de 10:00 à 21:30 (le trajet compte).
+- Une heure de fin inconnue : estime-la raisonnablement (un rendez-vous ~1 h).
+- Ce qu'elle doit préparer ou faire (« préparer la réunion ») n'est PAS un créneau.
+horizon : jour, deux_jours ou semaine si elle parle de plusieurs jours, sinon null.
+N'invente rien."""
+
+
+def _date_du(creneau: Dict, now: datetime) -> Optional[date]:
+    ici = cafe.maintenant_paris(now).date()
+    jour = creneau.get("jour")
+    if jour == "demain":
+        return ici + timedelta(days=1)
+    if jour == "autre":
+        try:
+            return date.fromisoformat((creneau.get("date") or "").strip())
+        except ValueError:
+            return None   # une date illisible ne doit pas tomber sur aujourd'hui
+    return ici
+
+
+def calculer_libre(creneaux: List[Dict], horizon: str, now: datetime):
+    """Minutes libres sur l'horizon et créneaux libres lisibles : de maintenant
+    (ou 9 h) à 19 h, moins ce qui est pris ; 6 h au plus par jour."""
+    ici = cafe.maintenant_paris(now)
+    total, libres = 0, []
+    for jour in a.jours_de_l_horizon(horizon, now):
+        debut = ici if jour == ici.date() else datetime.combine(jour, DEBUT_DE_JOURNEE, tzinfo=cafe.PARIS)
+        fin = datetime.combine(jour, time_(a.FIN_DE_JOURNEE, 0), tzinfo=cafe.PARIS)
+        pris = sorted(
+            (datetime.combine(jour, time_.fromisoformat(c["debut"]), tzinfo=cafe.PARIS),
+             datetime.combine(jour, time_.fromisoformat(c["fin"]), tzinfo=cafe.PARIS))
+            for c in creneaux if _date_du(c, now) == jour and c["fin"] > c["debut"]
+        )
+        curseur, du_jour = debut, 0
+        for d, f in pris + [(fin, fin)]:
+            d = min(max(d, debut), fin)
+            if d > curseur:
+                minutes = int((d - curseur).total_seconds() // 60)
+                if minutes >= 10:
+                    libres.append(f"{cafe.JOURS[jour.weekday()]} {curseur:%H:%M}–{d:%H:%M} ({minutes} min)")
+                du_jour += minutes
+            curseur = max(curseur, min(f, fin))
+        total += min(du_jour, a.HEURES_PAR_JOUR * 60)
+    return total, libres
+
+
+async def extraire_creneaux(paroles: List[str], now: datetime, client: Client) -> Optional[Creneaux]:
+    """Le modèle rapide relève les créneaux pris ; None s'il ne répond pas."""
+    model = a.modele_rapide()
+    messages = [{"role": "user", "content": prompt_creneaux(paroles, now)}]
+    options = {"temperature": 0.1, **a.llm_limits(model, a.messages_tokens(messages), 500)}
+    try:
+        brut = await asyncio.to_thread(
+            client.chat, model=model, messages=messages, format=SCHEMA_CRENEAUX, options=options, **a.think_kwargs(model)
+        )
+        a.log_llm_call("créneaux de l'assistant", model, options, brut)
+        from app.services.project_summary import _decoder
+        return Creneaux.model_validate(_decoder(brut["message"].get("content") or ""))
+    except (ValueError, ValidationError, KeyError) as e:
+        logger.warning(f"🧭 Créneaux illisibles : {str(e)[:160]}")
+        return None
+
+
+def label_duree(minutes: int) -> str:
+    """Les durées du résumé : la correction par les bilans s'y rattache."""
+    return "15 min" if minutes <= 30 else "1 h" if minutes <= 120 else "demi-journée"
+
+
+def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, str], journee: JourneeAssistant,
+                   facteur: float, cafe_du_jour: Dict, refus: int, occupee: Optional[str], now: datetime) -> str:
+    ici = cafe.maintenant_paris(now)
+    projets = []
+    for c in liste:
+        r, p = c["resume"], c["projet"]
+        ligne = (f"#{p.id} {p.name}" + (f" ({p.space})" if p.space else "") + f" — {r.get('etat', '')}"
+                 f" Prochain geste : {r.get('prochain_geste', '')} (~{a.duree_corrigee(r.get('duree'), facteur)} min,"
+                 f" {'l IA peut le faire' if r.get('qui') == 'ia' else 'pour lui'})")
+        if r.get("ia_peut_preparer"):
+            ligne += f" Tu peux préparer : {r['ia_peut_preparer']}"
+        if c["echeance"]:
+            ligne += f" ; {a.libelle_echeance(c['echeance'])}"
+        ligne += f" ; sans activité depuis {c['jours_sans_activite']} j."
+        projets.append(ligne)
+    ecartes = [f"{noms.get(pid, pid)} ({raison})" for pid, raison in exclus.items()]
+    trouvailles = "\n".join(f"- {t}" for t in cafe_du_jour.get("trouvailles", [])) or "(rien ce matin)"
+    idees = "\n".join(f"- {i}" for i in cafe_du_jour.get("idees", [])) or "(aucune)"
+    analyse = journee.analyse or {}
+    pris = "; ".join(analyse.get("pris") or []) or "rien de noté"
+    libres = ", ".join(analyse.get("libres") or []) or "non calculé"
+    return f"""Tu es l'assistant du matin d'un créateur indépendant (art numérique, design graphique, technologie ; associations, édition, enseignement). Vous discutez, en français, en vous tutoyant. Tu l'aides à décider quoi faire, UNE chose à la fois, et tu peux agir pour lui.
+
+MAINTENANT : {cafe.JOURS[ici.weekday()]} {ici:%d/%m}, il est {ici:%H:%M}.
+Ce qui est pris : {pris}.
+Temps libre (CALCULÉ, exact : utilise ces chiffres tels quels, ne recalcule pas, n'invente pas d'horaires) : {journee.temps_libre_min} min au total ; créneaux libres : {libres}.
+{"L'IA prépare déjà : « " + occupee + " ». Ne propose PAS d'autre action_ia tant que ce n'est pas relu." if occupee else "Aucun travail de l'IA en cours : tu peux proposer une action_ia."}
+Refus aujourd'hui : {refus}. {"À 3 refus, n'insiste plus : ne propose plus de projet." if refus < a.MAX_REFUS else "Il a déjà refusé 3 fois : ne propose plus de projet aujourd'hui."}
+
+LE CAFÉ DE CE MATIN
+Trouvailles :
+{trouvailles}
+Idées :
+{idees}
+
+SES PROJETS (les seuls que tu peux proposer, par leur numéro) :
+{chr(10).join(projets) or "(aucun projet disponible)"}
+Écartés en ce moment (ne les propose pas) : {", ".join(ecartes) or "aucun"}
+
+COMMENT FAIRE
+- Comprends sa journée : ce qui est pris, ce qu'il doit préparer. Le temps libre est calculé ci-dessus : appuie-toi dessus (« il te reste une heure avant de partir »), sans le recalculer.
+- Tu as un POUVOIR D'AGIR, et c'est souvent ce qui l'aide le plus : dès que tu sais ce qu'il doit préparer ou ce qui avance un projet (questions à poser, ordre du jour, brouillon, plan, liste, recherche, texte, code simple), propose de le faire toi-même dans action_ia, avec le temps qu'il lui faudra pour relire et le moment où il pourra le faire (« tu auras 30 min dans le train pour relire »). Surtout quand il a peu de temps ou peu d'envie. Ça peut concerner ce qu'il doit préparer aujourd'hui même hors de la liste (projet_id null).
+- action_ia est ce qui fait apparaître le bouton « Vas-y » : si tu peux préparer quelque chose, REMPLIS action_ia, et dans message dis-le simplement (« je te prépare tes questions sur le budget ; 15 min pour relire dans le train »), sans demander la permission ni des précisions : le bouton la demande, et il corrigera à la relecture.
+- Préfère agir à interroger : une question seulement si, sans la réponse, tu ne peux vraiment rien proposer ; jamais deux questions de suite. S'il a déjà dit ce qu'il doit faire, ne redemande pas : agis ou propose.
+- Quand il a du temps pour lui, propose UN geste sur UN projet de la liste (proposition), qui tient dans son temps, en respectant son envie et son énergie.
+- S'il répond à ta dernière proposition, classe sa réponse dans reponse_a_la_proposition (oui, autre_chose, pas_en_ce_moment = ce projet ne l'intéresse pas ces temps-ci, pas_aujourdhui = il ne veut plus rien faire aujourd'hui) ; sinon null.
+- intention d'abord : « agir » dès que tu peux préparer quelque chose d'utile (c'est le cas le plus fréquent), et alors action_ia est OBLIGATOIRE ; « proposer » remplit proposition ; « question » seulement s'il te manque vraiment une information.
+- UNE seule chose par tour : une action OU une proposition OU une question.
+- message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation."""
+
+
+async def _contexte_cafe(db: AsyncSession, user_id: int) -> Dict:
+    aujourd_hui = cafe.jour_du_cafe()
+    veilles = cafe.du_jour(await cafe.veilles_du_cafe(db, user_id), aujourd_hui)
+    trouvailles = [r.title for r in await cafe.trouvailles(db, veilles)]
+    idees = [i["texte"] for i in await a.idees_du_cafe(db, user_id)]
+    return {"trouvailles": trouvailles[:8], "idees": idees}
+
+
+def _messages(journee: JourneeAssistant) -> List[Dict]:
+    sortie = []
+    for m in (journee.fil or [])[-MAX_HISTORIQUE:]:
+        sortie.append({"role": "user" if m["role"] == "tom" else "assistant", "content": m["texte"]})
+    return sortie
+
+
+async def _ajouter(journee: JourneeAssistant, role: str, texte: str, **liens) -> None:
+    fil = list(journee.fil or [])
+    fil.append({"role": role, "texte": texte, "at": datetime.now(timezone.utc).isoformat(),
+                **{k: v for k, v in liens.items() if v is not None}})
+    journee.fil = fil
+
+
+async def _journee(db: AsyncSession, user_id: int) -> JourneeAssistant:
+    journee = await a.journee_du_jour(db, user_id)
+    if journee is None:
+        journee = JourneeAssistant(user_id=user_id, jour=cafe.jour_du_cafe(), horizon="jour",
+                                   temps_libre_min=a.temps_par_defaut("jour"), analyse={"pris": [], "organisation": "", "mode": "conversation"})
+        db.add(journee)
+        await db.flush()
+    return journee
+
+
+def _appliquer_reponse(proposition: PropositionAssistant, reponse: str, texte: str) -> None:
+    proposition.reponse = reponse
+    proposition.reponse_texte = texte[:1000] or None
+    proposition.answered_at = datetime.now(timezone.utc)
+
+
+async def _en_suspens(db: AsyncSession, journee: JourneeAssistant) -> List[PropositionAssistant]:
+    return list((await db.execute(
+        select(PropositionAssistant).where(PropositionAssistant.journee_id == journee.id,
+                                           PropositionAssistant.reponse.is_(None))
+        .order_by(PropositionAssistant.id)
+    )).scalars().all())
+
+
+async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[str] = None,
+                 proposition_id: Optional[int] = None, client: Optional[Client] = None) -> JourneeAssistant:
+    """Un tour de conversation. `reponse` : un bouton cliqué sous une proposition
+    (appliqué tel quel, sans laisser le modèle l'interpréter)."""
+    texte = (texte or "").strip()[:MAX_MESSAGE]
+    if reponse is not None and reponse not in a.REPONSES:
+        raise ValueError("réponse inconnue")
+    if not texte and reponse is None:
+        raise ValueError("un message ou une réponse")
+    journee = await _journee(db, user_id)
+    if not journee.texte and texte and reponse is None:
+        journee.texte = texte
+    await _ajouter(journee, "tom", texte or LIBELLES_BOUTONS[reponse])
+
+    suspens = await _en_suspens(db, journee)
+    if reponse is not None:
+        cible = next((p for p in suspens if p.id == proposition_id), suspens[-1] if suspens else None)
+        if cible is None:
+            raise LookupError("aucune proposition en attente")
+        _appliquer_reponse(cible, reponse, texte)
+        suspens = [p for p in suspens if p.id != cible.id]
+        if reponse in REPONSES_IMMEDIATES or reponse == "sans_suite":
+            # Rien à demander au modèle : la réponse est connue
+            message = REPONSES_IMMEDIATES.get(reponse) or "D'accord, je laisse ça de côté."
+            await _ajouter(journee, "assistant", message)
+            await db.flush()
+            return journee
+
+    now = datetime.now(timezone.utc)
+    client = client or Client(host=a.settings.OLLAMA_HOST)
+    if texte and reponse is None:
+        paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"][-8:]
+        releve = await extraire_creneaux(paroles, now, client)
+        if releve is not None:
+            if releve.horizon:
+                journee.horizon = releve.horizon
+            # Un message sans horaires n'efface pas ce qui a été relevé avant
+            creneaux = [c.model_dump() for c in releve.creneaux] or (journee.analyse or {}).get("creneaux") or []
+            minutes, libres = calculer_libre(creneaux, journee.horizon, now)
+            analyse = dict(journee.analyse or {})
+            analyse.update(mode="modele", creneaux=creneaux, libres=libres,
+                           pris=[f"{c['quoi']} {c['debut']}–{c['fin']}" for c in creneaux])
+            journee.analyse = analyse
+            # Une correction à la main reste la sienne pour la journée
+            if "temps_corrige" not in analyse:
+                journee.temps_libre_min = minutes
+
+    refus = await a.refus_du_jour(db, journee)
+    facteur = await a.correction(db, user_id)
+    liste = await a.candidats(db, user_id, journee)
+    exclus = await a.ecartes(db, user_id, journee)
+    noms = dict((await db.execute(select(Project.id, Project.name).where(Project.user_id == user_id))).all())
+    occupee = await a.preparation_en_cours(db, user_id)
+    systeme = prompt_systeme(liste, exclus, noms, journee, facteur, await _contexte_cafe(db, user_id),
+                             refus, occupee.title if occupee else None, now)
+    modele = await a.modele_du_choix(db, user_id)
+    messages = [{"role": "system", "content": systeme}, *_messages(journee)]
+    options = {"temperature": 0.5, **a.llm_limits(modele, a.messages_tokens(messages), SORTIE)}
+    brut = await asyncio.to_thread(
+        client.chat, model=modele, messages=messages, format=SCHEMA_TOUR, options=options, **a.think_kwargs(modele)
+    )
+    a.log_llm_call("conversation de l'assistant", modele, options, brut)
+    from app.services.project_summary import _decoder
+    try:
+        tour = Tour.model_validate(_decoder(brut["message"].get("content") or ""))
+    except (ValueError, ValidationError) as e:
+        logger.warning(f"🧭 Tour de conversation illisible : {str(e)[:200]}")
+        raise RuntimeError("le modèle a répondu de travers, réessaie") from e
+
+    # Sa réponse à la dernière proposition, si le modèle en a reconnu une
+    if reponse is None and tour.reponse_a_la_proposition and suspens:
+        cible = next((p for p in reversed(suspens) if p.source != "action"), suspens[-1])
+        _appliquer_reponse(cible, tour.reponse_a_la_proposition, texte)
+        suspens = [p for p in suspens if p.id != cible.id]
+    # Ce qui est resté sans réponse et dont il parle déjà d'autre chose
+    for p in suspens:
+        _appliquer_reponse(p, "sans_suite", "")
+
+    # Le code vérifie ce que le modèle propose
+    refus = await a.refus_du_jour(db, journee)
+    eligibles = {c["projet"].id: c for c in await a.candidats(db, user_id, journee)}
+    proposition_id_cree = action_id = None
+    if tour.proposition and refus < a.MAX_REFUS and tour.reponse_a_la_proposition != "pas_aujourdhui":
+        p = tour.proposition
+        if p.projet_id in eligibles:
+            r = eligibles[p.projet_id]["resume"]
+            nouvelle = PropositionAssistant(
+                user_id=user_id, journee_id=journee.id, project_id=p.projet_id, raison=p.raison[:300],
+                geste=p.geste[:500], duree=label_duree(p.duree_min), qui=r.get("qui"), tache_id=r.get("tache_id"),
+                ia_peut_preparer=r.get("ia_peut_preparer"), source="conversation",
+            )
+            db.add(nouvelle)
+            await db.flush()
+            proposition_id_cree = nouvelle.id
+        else:
+            logger.info(f"🧭 Proposition écartée par le code : projet {p.projet_id} non éligible")
+    if tour.action_ia and occupee is None and tour.reponse_a_la_proposition != "pas_aujourdhui":
+        act = tour.action_ia
+        projet_id = act.projet_id if act.projet_id in noms and act.projet_id not in exclus else None
+        if projet_id is None:
+            # Rien ne correspond dans ses projets : le travail va dans « Le café »
+            projet_id = (await cafe.projet_du_cafe(db, user_id)).id
+        action = PropositionAssistant(
+            user_id=user_id, journee_id=journee.id, project_id=projet_id, raison=None,
+            geste=(act.titre.strip() or act.consigne)[:200], duree=label_duree(act.relecture_min), qui="ia",
+            ia_peut_preparer=act.consigne[:MAX_MESSAGE], source="action",
+        )
+        db.add(action)
+        await db.flush()
+        action_id = action.id
+
+    message = re.sub(r"(?:le )?projet #(\d+)|#(\d+)",
+                     lambda m: noms.get(int(m.group(1) or m.group(2)), m.group(0)), tour.message)
+    await _ajouter(journee, "assistant", message, proposition_id=proposition_id_cree, action_id=action_id)
+    await db.flush()
+    return journee
+
+
+async def lancer_action(db: AsyncSession, user_id: int, proposition_id: int):
+    """« Vas-y » : l'action est acceptée et la tâche préparée (génération lancée par l'interface)."""
+    proposition = await a.proposition_de(db, user_id, proposition_id)
+    if proposition.source != "action":
+        raise ValueError("ce n'est pas une action de l'IA")
+    if proposition.reponse not in (None, "oui"):
+        raise ValueError("cette action a déjà une réponse")
+    occupee = await a.preparation_en_cours(db, user_id)
+    if occupee is not None and occupee.id != proposition.tache_preparee_id:
+        raise PermissionError(f"l'IA prépare déjà « {occupee.title} » : un seul travail à la fois")
+    if proposition.reponse is None:
+        _appliquer_reponse(proposition, "oui", "")
+    tache = await a.preparer(db, user_id, proposition_id)
+    journee = await db.get(JourneeAssistant, proposition.journee_id)
+    await _ajouter(journee, "assistant", "Je m'y mets. Tu trouveras le résultat dans la tâche quand ce sera prêt.")
+    return tache

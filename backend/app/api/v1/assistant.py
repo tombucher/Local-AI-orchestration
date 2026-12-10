@@ -14,6 +14,7 @@ from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
 from app.services import assistant
+from app.services import assistant_conversation as conversation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,6 +51,14 @@ class Proposition(BaseModel):
     bilan: Optional[str]
 
 
+class Message(BaseModel):
+    role: Literal["tom", "assistant"]
+    texte: str
+    at: Optional[str] = None
+    proposition: Optional[Proposition] = None
+    action: Optional[Proposition] = None
+
+
 class Aujourdhui(BaseModel):
     journee: Optional[Journee]
     proposition: Optional[Proposition]
@@ -58,6 +67,8 @@ class Aujourdhui(BaseModel):
     fin: Optional[str]
     correction: float
     modele_disponible: bool
+    fil: List[Message] = []
+    ouverture: str = conversation.OUVERTURE
 
 
 class EntreeJournee(BaseModel):
@@ -125,6 +136,15 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
     if journee is None:
         return Aujourdhui(journee=None, proposition=None, acceptee=None, fin=None, correction=facteur,
                           bilan_a_faire=await _proposition(db, bilan, facteur), modele_disponible=disponible)
+    fil = []
+    for m in journee.fil or []:
+        fil.append(Message(
+            role=m["role"], texte=m["texte"], at=m.get("at"),
+            proposition=await _proposition(db, await db.get(PropositionAssistant, m["proposition_id"]), facteur)
+            if m.get("proposition_id") else None,
+            action=await _proposition(db, await db.get(PropositionAssistant, m["action_id"]), facteur)
+            if m.get("action_id") else None,
+        ))
     return Aujourdhui(
         journee=_journee(journee),
         proposition=await _proposition(db, await assistant.en_attente(db, journee), facteur),
@@ -133,6 +153,7 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
         fin=await assistant.fin_du_jour(db, journee),
         correction=facteur,
         modele_disponible=disponible,
+        fil=fil,
     )
 
 
@@ -159,6 +180,7 @@ async def corriger(entree: ChangementJournee, current_user: User = Depends(get_c
         journee.horizon = entree.horizon
     if entree.temps_libre_min is not None:
         journee.temps_libre_min = entree.temps_libre_min
+        journee.analyse = {**(journee.analyse or {}), "temps_corrige": entree.temps_libre_min}
     journee.file = None
     await db.commit()
     return await _aujourdhui(db, current_user.id)
@@ -220,3 +242,45 @@ async def bilan(proposition_id: int, entree: EntreeBilan, current_user: User = D
         raise HTTPException(status.HTTP_409_CONFLICT, str(e))
     await db.commit()
     return await _aujourdhui(db, current_user.id)
+
+
+class EntreeParler(BaseModel):
+    texte: str = Field(default="", max_length=2000)
+    reponse: Optional[Literal["oui", "autre_chose", "pas_en_ce_moment", "pas_aujourdhui", "sans_suite"]] = None
+    proposition_id: Optional[int] = None
+
+
+@router.post("/parler", response_model=Aujourdhui)
+async def parler(entree: EntreeParler, current_user: User = Depends(get_current_user),
+                 db: AsyncSession = Depends(get_db)):
+    """Un tour de conversation : ce qu'il écrit, ou le bouton cliqué sous une proposition."""
+    try:
+        await conversation.parler(db, current_user.id, entree.texte, entree.reponse, entree.proposition_id)
+    except LookupError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+    except RuntimeError as e:
+        await db.rollback()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    except Exception as e:
+        await db.rollback()   # rien d'enregistré à moitié : il renverra son message
+        logger.warning(f"🧭 Conversation : modèle injoignable ({str(e)[:160]})")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Le modèle local ne répond pas (Ollama est-il lancé ?). Ton message n'est pas perdu : renvoie-le.")
+    await db.commit()
+    return await _aujourdhui(db, current_user.id)
+
+
+@router.post("/propositions/{proposition_id}/lancer", response_model=Preparation)
+async def lancer(proposition_id: int, current_user: User = Depends(get_current_user),
+                 db: AsyncSession = Depends(get_db)):
+    """« Vas-y » sous une action de l'IA ; l'interface lance ensuite la génération."""
+    try:
+        tache = await conversation.lancer_action(db, current_user.id, proposition_id)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposition introuvable")
+    except (PermissionError, ValueError) as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+    await db.commit()
+    return Preparation(tache_id=tache.id, titre=tache.title, statut=tache.status.value)
