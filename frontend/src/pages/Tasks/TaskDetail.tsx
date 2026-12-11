@@ -224,6 +224,7 @@ export const TaskDetail = () => {
       onStartEditing={() => { setIsEditing(true); setEditedCode(task.generated_code || ''); }}
       onCancelEditing={() => { setIsEditing(false); setEditedCode(''); }}
       onRefine={handleVeilleRefine}
+      onRelancee={refresh}
       onErreursApercu={setErreursApercu}
     />
   );

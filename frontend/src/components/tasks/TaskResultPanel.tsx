@@ -26,6 +26,7 @@ interface TaskResultPanelProps {
   onStartEditing: () => void;
   onCancelEditing: () => void;
   onRefine?: (refinement: VeilleRefinePayload) => Promise<void>;
+  onRelancee?: () => Promise<void>;
   onErreursApercu?: (messages: string[]) => void;
 }
 
@@ -49,7 +50,7 @@ const EditButton = ({ onClick }: { onClick: () => void }) => (
 
 export const TaskResultPanel = ({
   task, veilleResults, veilleTotal, veilleLoading,
-  isEditing, editedCode, onEditedCodeChange, onStartEditing, onCancelEditing, onRefine, onErreursApercu,
+  isEditing, editedCode, onEditedCodeChange, onStartEditing, onCancelEditing, onRefine, onRelancee, onErreursApercu,
 }: TaskResultPanelProps) => {
   if (!hasGeneratedContent(task, veilleResults)) return null;
 
@@ -60,7 +61,8 @@ export const TaskResultPanel = ({
     if (task.radar_report) {
       return (
         <Card>
-          <RadarViewer report={task.radar_report} taskId={task.id} onRefine={task.veille_topic_id ? onRefine : undefined} />
+          <RadarViewer report={task.radar_report} taskId={task.id} onRefine={task.veille_topic_id ? onRefine : undefined}
+            onRelancee={onRelancee} />
         </Card>
       );
     }

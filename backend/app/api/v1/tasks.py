@@ -1204,8 +1204,8 @@ async def rescan_veille(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """Relance immédiatement la veille du topic lié : crée une nouvelle
-    occurrence READY (traitée par le scheduler sous ~2 min)."""
+    """Relance immédiatement la veille du topic lié : sa tâche repasse READY
+    (traitée par le scheduler sous ~2 min). Plus de nouvelle tâche par passage."""
     task_resp = await _get_user_task(task_id, current_user.id, db)
 
     result = await db.execute(select(Task).where(Task.id == task_id))
@@ -1232,20 +1232,9 @@ async def rescan_veille(
     if existing:
         return {"status": "already_running", "task_id": existing.id}
 
-    new_task = Task(
-        project_id=task.project_id,
-        title=task.title,
-        description=task.description,
-        task_type=TaskType.VEILLE,
-        status=TaskStatus.READY,
-        veille_topic_id=topic.id,
-        task_metadata={
-            'keywords': topic.keywords or [],
-            'frequency': topic.scan_frequency,
-            'manual_rescan': True,
-        }
-    )
-    db.add(new_task)
+    # La même tâche, remise à préparer (plus une tâche par passage)
+    from app.services.veille_passages import prochain_passage
+    new_task = await prochain_passage(db, topic, manuel=True)
     topic.last_scan = datetime.now(timezone.utc)
     topic.next_scan = topic.calculate_next_scan()
     await db.commit()

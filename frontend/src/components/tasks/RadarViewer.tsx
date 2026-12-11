@@ -13,6 +13,8 @@ interface RadarViewerProps {
   report: RadarReport;
   taskId: number;
   onRefine?: (refinement: VeilleRefinePayload) => Promise<void>;
+  /** Après « Relancer » : la même tâche repasse à préparer, la page se recharge */
+  onRelancee?: () => Promise<void>;
 }
 
 // --- Composants internes ---
@@ -100,7 +102,7 @@ const KeywordChip = ({
 
 // --- Composant principal ---
 
-export const RadarViewer = ({ report, taskId, onRefine }: RadarViewerProps) => {
+export const RadarViewer = ({ report, taskId, onRefine, onRelancee }: RadarViewerProps) => {
   const [pendingAdds, setPendingAdds] = useState<string[]>([]);
   const [pendingExcludes, setPendingExcludes] = useState<string[]>([]);
   const [pendingRemoves, setPendingRemoves] = useState<string[]>([]);
@@ -326,6 +328,7 @@ export const RadarViewer = ({ report, taskId, onRefine }: RadarViewerProps) => {
                       ? 'Une veille est déjà en cours pour ce sujet'
                       : 'Veille relancée — résultats dans quelques minutes'
                   );
+                  await onRelancee?.();
                 } catch {
                   // Erreur déjà toastée par l'intercepteur API
                 } finally {

@@ -8,6 +8,12 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 11 décembre 2026 — une veille récurrente = une tâche
+
+Remarque de Tom : chaque passage d'une veille créait une nouvelle tâche (« Veille — X · date ») ; 36 tâches de veille pour 18 veilles chez lui. Les résultats sont rangés par veille (et rattachés à la tâche du passage).
+- `services/veille_passages.prochain_passage` : la tâche la plus récente de la veille (non annulée) est remise à READY (rapport, dates, essais remis à zéro ; `metadata.passages` garde les 20 dernières dates ; mots-clés à jour) ; créée seulement la première fois. Une tâche née de la récurrence prend le titre « Veille — nom » ; une tâche venue de la fiche .md garde le sien.
+- Utilisé par le job de récurrence (`scheduler.check_veille_recurrence_job`) et par « Relancer » (`/tasks/{id}/veille-rescan`, la page se recharge).
+
 ## 🗓 11 décembre 2026 — « Refaire avec ma réponse », et le café protégé
 
 Retour de Tom : il a répondu sous le mail de convocation à l'AG (tâche 599) ; rien ne se refaisait ; dans la conversation, « j'ai répondu, regénère » a créé une deuxième tâche (600). Et « Reporter dans le projet » sur une tâche rangée dans « Le café » a réécrit les mots-clés des 3 revues du café (AG, collégiale…) et la description du café.

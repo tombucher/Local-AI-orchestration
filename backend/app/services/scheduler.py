@@ -98,7 +98,7 @@ async def generate_daily_reports_job() -> None:
 async def check_veille_recurrence_job() -> None:
     """
     Job APScheduler : vérifie les VeilleTopic qui doivent être rescannés
-    et crée automatiquement de nouvelles tâches VEILLE en READY.
+    et remet leur tâche VEILLE en READY (une tâche par veille, cf. veille_passages).
     """
     set_correlation_id()  # Correlation ID unique par job
     logger.info("🔄 Running scheduled job: check_veille_recurrence")
@@ -139,35 +139,10 @@ async def check_veille_recurrence_job() -> None:
                     logger.info(f"⏭️ Topic {topic.id} already has active task, skipping")
                     continue
 
-                # Trouver la dernière tâche complétée pour ce topic (pour copier les params)
-                last_task_query = (
-                    select(Task)
-                    .where(Task.veille_topic_id == topic.id)
-                    .where(Task.status == TaskStatus.COMPLETED)
-                    .order_by(Task.completed_at.desc())
-                    .limit(1)
-                )
-                last_result = await db.execute(last_task_query)
-                last_task = last_result.scalar_one_or_none()
-
-                # Créer la nouvelle occurrence
-                new_task = Task(
-                    project_id=topic.project_id,
-                    # Un titre par date : copier celui de la précédente faisait
-                    # renuméroter la fiche à chaque export (« (3) (2) »)
-                    title=f"Veille — {topic.name} · {now:%d/%m/%Y}"[:255],
-                    description=last_task.description if last_task else topic.description,
-                    task_type=TaskType.VEILLE,
-                    status=TaskStatus.READY,
-                    veille_topic_id=topic.id,
-                    task_metadata={
-                        'keywords': topic.keywords or [],
-                        'frequency': topic.scan_frequency,
-                        'auto_generated': True,
-                        'occurrence_from_topic': topic.id,
-                    }
-                )
-                db.add(new_task)
+                # La même tâche, remise à préparer (11/12 : une tâche par passage
+                # s'empilait sans rien apporter ; les résultats sont rangés par veille)
+                from app.services.veille_passages import prochain_passage
+                new_task = await prochain_passage(db, topic, now.replace(tzinfo=timezone.utc))
 
                 # Replanifier le topic — sinon le job recrée une tâche
                 # à chaque tick de 15 min dès que la précédente est terminée
@@ -176,7 +151,7 @@ async def check_veille_recurrence_job() -> None:
 
                 created_count += 1
                 logger.info(
-                    f"🆕 Created recurring veille task for topic {topic.id} ({topic.name}), "
+                    f"🆕 Veille {topic.id} ({topic.name}) relancée dans la tâche {new_task.id}, "
                     f"next scan: {topic.next_scan}"
                 )
 
