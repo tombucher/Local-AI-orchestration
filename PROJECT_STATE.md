@@ -8,6 +8,14 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 11 décembre 2026 — « Refaire avec ma réponse », et le café protégé
+
+Retour de Tom : il a répondu sous le mail de convocation à l'AG (tâche 599) ; rien ne se refaisait ; dans la conversation, « j'ai répondu, regénère » a créé une deuxième tâche (600). Et « Reporter dans le projet » sur une tâche rangée dans « Le café » a réécrit les mots-clés des 3 revues du café (AG, collégiale…) et la description du café.
+- `POST /tasks/{id}/refaire` (rédaction terminée + réponse écrite) : la version actuelle va dans `metadata.versions` (5 au plus) et `version_precedente` ; la tâche repasse READY ; le prompt du livrable donne la version précédente (« garde ce qui va, corrige le reste ») et la réponse (« ne repose pas une question à laquelle il a répondu »). Bouton « Refaire avec ma réponse » sous « Ta réponse ». Essai : le mail refait applique tout.
+- Conversation : une demande de reprise (`REPRENDRE` : regénère, refais, j'ai répondu, corrige…) vise le dernier travail rédigé du jour ; pas de nouvelle action_ia ; ce qu'il dit rejoint sa réponse sous la tâche ; carte « Reprendre » avec « Refaire ».
+- « Le café » n'est pas un projet : `notes-to-project` / `notes-to-veille` → 409 ; `ProjectResponse.est_cafe` ; le bouton et le panneau « Description du projet » ne s'affichent pas.
+- Chrono : l'API renvoie l'entrée seule, l'écran lisait `elapsed_seconds` → « NaN:NaN ». Durée calculée depuis `started_at` (et `start_time`/`end_time` → `started_at`/`ended_at` dans le type). Chez Tom, un chrono tourne depuis le 21/09 (tâche 358).
+
 ## 🗓 10 décembre 2026 — le café relié aux projets
 
 Constat : le café ne montrait que ses 3 veilles (une par jour : rien le jeudi), tandis que les 19 veilles des projets travaillaient en silence ; 16 projets actifs sur 22 sans activité depuis 30 jours.

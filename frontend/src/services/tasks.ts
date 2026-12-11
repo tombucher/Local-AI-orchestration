@@ -207,6 +207,9 @@ export const tasksService = {
     return response.data;
   },
 
+  /** « Refaire avec ma réponse » : la tâche repasse à préparer, la génération se lance à part */
+  refaire: async (id: number): Promise<Task> => (await api.post<Task>(`/tasks/${id}/refaire`)).data,
+
   refineVeille: async (id: number, refinement: VeilleRefinePayload): Promise<void> => {
     await api.put(`/tasks/${id}/veille-refine`, refinement);
   },

@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import { useTimerStore } from '../stores/timerStore';
 
 function formatElapsed(totalSeconds: number): string {
+  if (totalSeconds >= 86400) return `${Math.floor(totalSeconds / 86400)} j`; // oublié depuis des jours
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
   const s = totalSeconds % 60;
@@ -49,7 +50,8 @@ export const TimerWidget = () => {
   return (
     <div className="flex items-center gap-2 bg-paper-card border border-ink px-3 py-1.5">
       <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-      <span className="text-sm font-mono font-medium text-ink figures">
+      <span className="text-sm font-mono font-medium text-ink figures"
+        title={`Chrono lancé le ${new Date(currentTimer.entry.started_at).toLocaleString('fr-FR')}`}>
         {formatElapsed(elapsedSeconds)}
       </span>
       <button

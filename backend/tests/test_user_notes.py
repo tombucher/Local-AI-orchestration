@@ -106,3 +106,58 @@ def test_pas_plus_de_huit_mots_cles():
     topic = VeilleTopic(name="V", scope=VeilleScope.NEWS, keywords=[f"k{i}" for i in range(7)], excluded_keywords=[])
     resultat = veille_update.appliquer(topic, {"add_keywords": ["n1", "n2", "n3"]}, "r", source_task_id=1)
     assert len(resultat["keywords"]) == 8 and resultat["added"] == ["n1"]
+
+
+# ------------------------------------------- refaire avec la réponse (11/12) --
+
+@pytest.mark.asyncio
+async def test_refaire_avec_la_reponse_part_de_la_version_precedente(client, auth_headers, db_session):
+    from app.services.livrables import prompt_document
+    pid = await _projet(client, auth_headers)
+    tache = Task(project_id=pid, title="Mail de convocation à l'AG", task_type=TaskType.DOCUMENT_WRITING,
+                 status=TaskStatus.COMPLETED, generated_code="Objet : convocation\nQuel est le quorum ?",
+                 user_notes="Pas de quorum ; envoi par mail ; 10 jours avant.")
+    db_session.add(tache)
+    await db_session.commit()
+
+    tache_id = tache.id
+    r = await client.post(f"/api/v1/tasks/{tache_id}/refaire", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ready"
+    db_session.expire_all()
+    tache = (await db_session.execute(select(Task).where(Task.id == tache_id))).unique().scalar_one()
+    assert tache.generated_code is None
+    assert tache.task_metadata["version_precedente"].startswith("Objet : convocation")
+    assert tache.task_metadata["versions"][0]["reponse"].startswith("Pas de quorum")
+
+    prompt = prompt_document(project_name="P", project_description=None, brief="Mail",
+                             feedback=tache.user_notes, precedente=tache.task_metadata["version_precedente"])
+    assert "Ta version précédente" in prompt and "Quel est le quorum" in prompt
+    assert "ne repose pas une question" in prompt and "Pas de quorum" in prompt
+
+    # pas encore terminée : rien à refaire ; sans réponse : on la demande
+    assert (await client.post(f"/api/v1/tasks/{tache_id}/refaire", headers=auth_headers)).status_code == 409
+    sans = Task(project_id=pid, title="x", task_type=TaskType.DOCUMENT_WRITING, status=TaskStatus.COMPLETED,
+                generated_code="y")
+    db_session.add(sans)
+    await db_session.commit()
+    assert (await client.post(f"/api/v1/tasks/{sans.id}/refaire", headers=auth_headers)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_une_reponse_ne_se_reporte_pas_dans_le_cafe(client, auth_headers, db_session):
+    from app.services import cafe
+    from app.models.user import User
+    user = (await db_session.execute(select(User))).scalars().first()
+    projet = await cafe.projet_du_cafe(db_session, user.id)
+    veille = VeilleTopic(project_id=projet.id, name="Revue", scope=VeilleScope.NEWS, keywords=["low-tech"])
+    tache = Task(project_id=projet.id, title="Mail", task_type=TaskType.DOCUMENT_WRITING,
+                 status=TaskStatus.COMPLETED, generated_code="x", user_notes="assemblée générale")
+    db_session.add_all([veille, tache])
+    await db_session.commit()
+    for route in ("notes-to-project", "notes-to-veille"):
+        r = await client.post(f"/api/v1/tasks/{tache.id}/{route}", headers=auth_headers)
+        assert r.status_code == 409 and "Refaire avec ma réponse" in r.json().get("detail", r.text)
+    await db_session.refresh(veille)
+    assert veille.keywords == ["low-tech"]
+    assert (await client.get(f"/api/v1/projects/{projet.id}", headers=auth_headers)).json()["est_cafe"] is True

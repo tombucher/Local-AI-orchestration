@@ -111,6 +111,8 @@ class ProjectResponse(ProjectBase):
     # ({date, source_task_id, user_notes, previous, mode}) : la page de la tâche
     # dit ainsi « réécrite à partir de cette réponse »
     description_history: Optional[List[dict]] = None
+    # Le contenant du café : « Reporter dans le projet » n'y a pas de sens
+    est_cafe: bool = False
     # Statistiques optionnelles (pour la liste de projets)
     tasks_total: Optional[int] = None
     tasks_completed: Optional[int] = None

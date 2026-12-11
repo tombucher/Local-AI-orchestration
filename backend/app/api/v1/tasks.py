@@ -1295,6 +1295,61 @@ async def task_preview_files(
     }
 
 
+def _pas_le_cafe(projet: Optional[Project]) -> None:
+    """11/12 : une réponse sur le mail de l'AG, reportée dans « Le café », a
+    réécrit les mots-clés des trois revues du matin. Le café n'est pas un projet."""
+    if projet is not None and projet.est_cafe:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="« Le café » n'est pas un projet : sa description et ses veilles ne bougent pas "
+                                   "avec une réponse. Utilise « Refaire avec ma réponse ».")
+
+
+# Une rédaction se refait avec la réponse ; une veille se relance, c'est autre chose
+REFAISABLES = (TaskStatus.COMPLETED, TaskStatus.MANUAL_REVIEW, TaskStatus.FAILED)
+MAX_VERSIONS = 5
+
+
+@router.post("/{task_id}/refaire", response_model=TaskResponse)
+async def refaire(
+    task_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """« Refaire avec ma réponse » : la même tâche, regénérée à partir de sa
+    version précédente et de la réponse écrite dessous (11/12 : la réponse était
+    enregistrée mais rien ne se refaisait ; l'assistant créait une nouvelle tâche).
+    La génération est lancée ensuite par la route habituelle."""
+    task = await _get_user_task_model(task_id, current_user.id, db)
+    if task.task_type != TaskType.DOCUMENT_WRITING:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Seule une rédaction se refait avec ta réponse")
+    if task.status not in REFAISABLES:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"La tâche n'est pas terminée ({task.status.value})")
+    if not (task.user_notes or '').strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Écris d'abord ta réponse sous la tâche")
+    metadata = dict(task.task_metadata or {})
+    precedente = (task.generated_code or '').strip()
+    if precedente:
+        versions = list(metadata.get("versions") or [])
+        versions.append({"date": datetime.now(timezone.utc).isoformat(), "contenu": precedente[:20000],
+                         "reponse": task.user_notes})
+        metadata["versions"] = versions[-MAX_VERSIONS:]
+        metadata["version_precedente"] = precedente[:20000]
+    task.task_metadata = metadata
+    task.status = TaskStatus.READY
+    task.generated_code = None
+    task.completed_at = None
+    task.retry_count = 0
+    task.last_failed_at = None
+    await _create_task_log(db=db, task_id=task.id, event_type=TaskEventType.STATUS_CHANGED,
+                           user_id=current_user.id,
+                           details={"action": "refaire", "versions": len(metadata.get("versions") or [])})
+    await db.commit()
+    return await _get_user_task(task_id, current_user.id, db)
+
+
 @router.post("/{task_id}/notes-to-veille")
 async def notes_to_veille(
     task_id: int,
@@ -1313,8 +1368,9 @@ async def notes_to_veille(
     if not (task.user_notes or '').strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Écris d'abord ta réponse sur la tâche")
-    topics = await appliquer_notes_aux_veilles(db, task)
     projet = await db.get(Project, task.project_id)
+    _pas_le_cafe(projet)
+    topics = await appliquer_notes_aux_veilles(db, task)
     await _ecrire_evolution_dans_la_fiche(db, projet, topics)
     await db.commit()
     return {"topics": topics}
@@ -1360,6 +1416,7 @@ async def notes_to_project(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Écris d'abord ta réponse sur la tâche")
     projet = await db.get(Project, task.project_id)
+    _pas_le_cafe(projet)
     topics = await appliquer_notes_aux_veilles(db, task)
     description = await appliquer_reponse_au_projet(db, projet, task)
     await _ecrire_evolution_dans_la_fiche(

@@ -53,6 +53,7 @@ def prompt_document(
     documents: Optional[str] = None,
     upstream: Optional[str] = None,
     feedback: Optional[str] = None,
+    precedente: Optional[str] = None,
 ) -> str:
     """Prompt d'un document à produire pour une tâche de rédaction."""
     parties = [f"Tu produis un livrable pour le projet « {project_name} ».\n\n"]
@@ -64,8 +65,14 @@ def prompt_document(
         parties.append(documents.strip() + "\n\n")
     if upstream:
         parties.append(upstream.strip() + "\n\n")
+    if precedente:
+        # « Refaire avec ma réponse » : on corrige cette version, on ne repart pas de zéro
+        parties.append(_bloc("Ta version précédente (garde ce qui va, corrige le reste)", precedente[:12000]))
     if feedback:
-        parties.append(_bloc("Remarques sur la version précédente (à prendre en compte)", feedback))
+        titre = ("Ses corrections et ses réponses à tes questions (à appliquer toutes ; "
+                 "ne repose pas une question à laquelle il a répondu)") if precedente else \
+            "Remarques sur la version précédente (à prendre en compte)"
+        parties.append(_bloc(titre, feedback))
     parties.append(REGLES_LIVRABLE)
     parties.append("\n\nÉcris le document, directement, en commençant par son titre.")
     return "".join(parties)

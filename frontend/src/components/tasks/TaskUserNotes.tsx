@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, MessageSquare, Radar, Save } from 'lucide-react';
+import { FileText, MessageSquare, Radar, RotateCcw, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { Task } from '../../types/task.types';
 import { tasksService } from '../../services/tasks';
@@ -24,6 +24,8 @@ import { api } from '../../services/api';
 interface TaskUserNotesProps {
   task: Task;
   onSaved?: (notes: string) => void;
+  /** Après « Refaire avec ma réponse » : lancer la génération et recharger */
+  onRefaite?: () => Promise<void>;
 }
 
 interface SujetDeVeille {
@@ -41,6 +43,7 @@ interface FicheProjet {
   name: string;
   description: string | null;
   description_history?: { date?: string; source_task_id?: number }[] | null;
+  est_cafe?: boolean;
 }
 
 const FREQUENCES: Record<string, string> = { daily: 'quotidienne', weekly: 'hebdomadaire', monthly: 'mensuelle', once: 'ponctuelle' };
@@ -56,10 +59,14 @@ const prochaine = (iso: string | null) => {
   return `le ${dateHeure(iso)}`;
 };
 
-export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
+const REFAISABLES = ['completed', 'manual_review', 'failed'];
+
+export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) => {
   const [notes, setNotes] = useState(task.user_notes ?? '');
   const [enregistre, setEnregistre] = useState(task.user_notes ?? '');
-  const [occupe, setOccupe] = useState<'save' | 'projet' | null>(null);
+  const [occupe, setOccupe] = useState<'save' | 'projet' | 'refaire' | null>(null);
+  const refaisable = task.task_type === 'document_writing' && REFAISABLES.includes(String(task.status).toLowerCase())
+    && !!onRefaite;
   const [sujets, setSujets] = useState<SujetDeVeille[] | null>(null);
   const [projet, setProjet] = useState<FicheProjet | null>(null);
   const modifie = notes !== enregistre;
@@ -86,6 +93,26 @@ export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
       setEnregistre(notes);
       onSaved?.(notes);
       toast.success('Réponse enregistrée, et écrite dans la fiche sous la tâche');
+    } catch {
+      // déjà toastée
+    } finally {
+      setOccupe(null);
+    }
+  };
+
+  // 11/12 : la réponse était enregistrée mais rien ne se refaisait ; il fallait
+  // retourner dire à l'assistant de regénérer, qui créait une autre tâche
+  const refaire = async () => {
+    setOccupe('refaire');
+    try {
+      if (modifie) {
+        await tasksService.updateTask(task.id, { user_notes: notes });
+        setEnregistre(notes);
+        onSaved?.(notes);
+      }
+      await tasksService.refaire(task.id);
+      await onRefaite?.();
+      toast.success("C'est reparti : l'IA reprend sa version avec ta réponse");
     } catch {
       // déjà toastée
     } finally {
@@ -131,9 +158,13 @@ export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
         <MessageSquare className="w-3.5 h-3.5" /> Ta réponse
       </p>
       <p className="text-sm text-ink-soft mb-3">
-        Réponds aux questions posées, complète, corrige. Enregistrée dans la fiche sous cette tâche et lue
-        par les tâches qui en dépendent. <em>Reporter dans le projet</em> réécrit aussi la description du
-        projet{aDesSujets ? ' et les mots-clés de ses veilles' : ''}.
+        Réponds aux questions posées, complète, corrige.
+        {refaisable && <> <em>Refaire avec ma réponse</em> : l'IA reprend sa version en l'appliquant.</>}
+        {projet?.est_cafe ? ' Enregistrée sous cette tâche.' : <>
+          {' '}Enregistrée dans la fiche sous cette tâche et lue par les tâches qui en dépendent.{' '}
+          <em>Reporter dans le projet</em> réécrit aussi la description du
+          projet{aDesSujets ? ' et les mots-clés de ses veilles' : ''}.
+        </>}
       </p>
       <textarea
         value={notes}
@@ -143,6 +174,17 @@ export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
         className="w-full px-3 py-2 border border-ink-line bg-paper text-sm text-ink focus:border-accent focus:outline-none"
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        {refaisable && (
+          <button
+            onClick={refaire}
+            disabled={!notes.trim() || occupe !== null}
+            title="L'IA reprend sa version en appliquant ta réponse, dans cette même tâche"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-ink text-paper text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
+          >
+            <RotateCcw className="w-4 h-4" />
+            {occupe === 'refaire' ? 'Relance…' : 'Refaire avec ma réponse'}
+          </button>
+        )}
         <button
           onClick={enregistrer}
           disabled={!modifie || occupe !== null}
@@ -151,7 +193,7 @@ export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
           <Save className="w-4 h-4" />
           {occupe === 'save' ? 'Enregistrement…' : 'Enregistrer'}
         </button>
-        <button
+        {!projet?.est_cafe && <button
           onClick={reporter}
           disabled={!notes.trim() || occupe !== null}
           title="Réécrit la description du projet avec ta réponse, fait évoluer les mots-clés de ses veilles, et écrit le tout dans la fiche .md"
@@ -159,11 +201,11 @@ export const TaskUserNotes = ({ task, onSaved }: TaskUserNotesProps) => {
         >
           <FileText className="w-4 h-4" />
           {occupe === 'projet' ? 'Le modèle relit ta réponse…' : 'Reporter dans le projet'}
-        </button>
+        </button>}
         {enregistre && !modifie && <span className="text-xs text-ink-faint">Enregistrée</span>}
       </div>
 
-      {projet && (
+      {projet && !projet.est_cafe && (
         <div className="mt-5 pt-4 border-t border-ink-line/60">
           <p className="kicker flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" /> Description du projet

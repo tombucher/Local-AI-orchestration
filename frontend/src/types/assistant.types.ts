@@ -39,6 +39,8 @@ export interface MessageAssistant {
   at: string | null;
   proposition: PropositionAssistant | null;
   action: PropositionAssistant | null;
+  /** « Refaire avec ta réponse » : un travail déjà préparé, à reprendre */
+  refaire?: { tache_id: number; titre: string; statut: string } | null;
 }
 
 export interface CreneauAInscrire {

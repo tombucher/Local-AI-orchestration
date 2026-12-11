@@ -52,13 +52,31 @@ class Proposition(BaseModel):
     bilan: Optional[str]
 
 
+class Reprise(BaseModel):
+    """« Refaire avec ta réponse » proposé dans la conversation"""
+    tache_id: int
+    titre: str
+    statut: str
+
+
 class Message(BaseModel):
     role: Literal["tom", "assistant"]
     texte: str
     at: Optional[str] = None
     proposition: Optional[Proposition] = None
     action: Optional[Proposition] = None
+    refaire: Optional[Reprise] = None
 
+
+
+async def _reprise(db: AsyncSession, m: dict) -> Optional[Reprise]:
+    from app.models.task import Task
+    if not m.get("refaire_id"):
+        return None
+    tache = await db.get(Task, m["refaire_id"])
+    if tache is None:
+        return None
+    return Reprise(tache_id=tache.id, titre=m.get("refaire_titre") or tache.title, statut=tache.status.value)
 
 class CreneauAInscrire(BaseModel):
     jour: str
@@ -168,6 +186,7 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
             if m.get("proposition_id") else None,
             action=await _proposition(db, await db.get(PropositionAssistant, m["action_id"]), facteur)
             if m.get("action_id") else None,
+            refaire=await _reprise(db, m),
         ))
     return Aujourdhui(
         journee=_journee(journee),

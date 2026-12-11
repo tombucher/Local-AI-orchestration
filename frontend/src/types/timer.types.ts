@@ -7,8 +7,8 @@ export interface TimeEntry {
   user_id: number;
   project_id: number;
   task_id: number | null;
-  start_time: string;
-  end_time: string | null;
+  started_at: string;
+  ended_at: string | null;
   duration_seconds: number | null;
   notes: string | null;
   created_at: string;

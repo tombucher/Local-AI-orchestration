@@ -151,6 +151,7 @@ class DocumentGeneratorModule:
         upstream: Optional[str],
         model: Optional[str] = None,
         feedback: Optional[str] = None,
+        precedente: Optional[str] = None,
     ) -> str:
         """Rédige le livrable d'une tâche de rédaction, sans gabarit imposé.
 
@@ -165,6 +166,7 @@ class DocumentGeneratorModule:
         prompt = prompt_document(
             project_name=project_name, project_description=project_description,
             brief=brief, plan=plan, documents=documents, upstream=upstream, feedback=feedback,
+            precedente=precedente,
         )
         document = await asyncio.to_thread(
             self._generate_with_llm, prompt=prompt, model=model or "mistral",

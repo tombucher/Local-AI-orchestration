@@ -31,8 +31,14 @@ export const timerService = {
   getCurrentTimer: async (): Promise<CurrentTimer | null> => {
     try {
       // silentError : un 404 signifie simplement qu'aucun timer ne tourne
-      const response = await api.get<CurrentTimer>('/time/current', { silentError: true });
-      return response.data;
+      // L'API renvoie l'entrée seule (ou null) : la durée se calcule ici.
+      // (11/12 : on lisait un champ elapsed_seconds absent → « NaN:NaN »)
+      const response = await api.get<TimeEntry | null>('/time/current', { silentError: true });
+      const entry = response.data;
+      if (!entry) return null;
+      const debut = new Date(entry.started_at).getTime();
+      const elapsed_seconds = Number.isFinite(debut) ? Math.max(0, Math.floor((Date.now() - debut) / 1000)) : 0;
+      return { entry, elapsed_seconds };
     } catch (error: any) {
       if (error.response?.status === 404) {
         return null;

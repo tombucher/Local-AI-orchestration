@@ -370,3 +370,31 @@ async def test_merci_apres_une_action_ne_la_double_pas(client, auth_headers, db_
     assert etat["fil"][-1]["action"] is None
     assert (await db_session.get(PropositionAssistant, premiere["id"])).reponse is None
 
+
+
+@pytest.mark.asyncio
+async def test_j_ai_repondu_regenere_reprend_la_meme_tache(client, auth_headers, db_session, faux):
+    """11/12 : « j'ai répondu, il faut regénérer le mail » créait une deuxième tâche."""
+    from app.models.task import TaskStatus
+    action = {"projet_id": None, "titre": "Mail de convocation à l'AG", "consigne": "Un mail.", "relecture_min": 10}
+    faux.reponses.append(tour("Je te prépare le mail : Vas-y ?", intention="agir", action_ia=action))
+    etat = (await parler(client, auth_headers, "Je dois convoquer l'AG de l'asso.")).json()
+    action_id = etat["fil"][-1]["action"]["id"]
+    tache_id = (await client.post(f"/api/v1/assistant/propositions/{action_id}/lancer", headers=auth_headers)).json()["tache_id"]
+    tache = await db_session.get(Task, tache_id)
+    tache.status, tache.generated_code, tache.user_notes = TaskStatus.COMPLETED, "Objet : AG\nQuorum ?", "Pas de quorum."
+    await db_session.commit()
+
+    # le modèle repropose une action : le code ne la crée pas, et offre de reprendre
+    faux.reponses.append(tour("Je peux le reprendre avec tes réponses.", intention="agir", action_ia=action))
+    etat = (await parler(client, auth_headers, "J'ai répondu sous la tâche, regénère le mail ; délai de 10 jours.")).json()
+    dernier = etat["fil"][-1]
+    assert dernier["action"] is None
+    assert dernier["refaire"]["tache_id"] == tache_id and "Mail de convocation" in dernier["refaire"]["titre"]
+    assert "reprendre « Mail de convocation à l'AG »" in faux.appels[-1]["messages"][0]["content"]
+    assert (await db_session.execute(select(PropositionAssistant))).scalars().all().__len__() == 1
+    await db_session.refresh(tache)
+    assert tache.user_notes.startswith("Pas de quorum.") and "délai de 10 jours" in tache.user_notes
+
+    # la carte « Refaire » : la même tâche repart
+    assert (await client.post(f"/api/v1/tasks/{tache_id}/refaire", headers=auth_headers)).json()["status"] == "ready"

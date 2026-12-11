@@ -1035,6 +1035,7 @@ RULES:
             upstream=upstream,
             model=model,
             feedback="\n\n".join(p for p in (task.validation_notes, task.user_notes) if p and p.strip()) or None,
+            precedente=(task.task_metadata or {}).get("version_precedente"),
         )
 
         if not (document or '').strip():

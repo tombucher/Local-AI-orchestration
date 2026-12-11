@@ -265,8 +265,34 @@ def etat_du_calendrier(analyse: Dict) -> str:
             + ". Il n'y note pas tout : ne redemande pas ce qui y est, mais ce qui manque.")
 
 
+# 11/12 : « j'ai répondu, regénère le mail » → l'assistant créait une deuxième
+# tâche. Une demande de reprise vise un travail déjà préparé aujourd'hui.
+REPRENDRE = re.compile(r"r[ée]g[ée]n[èée]r|refai|refais|recommenc|reprend|corrig|nouvelle version|"
+                       r"j.ai r[ée]pondu|mes r[ée]ponses|tenir compte|prends? en compte", re.IGNORECASE)
+
+
+async def travaux_du_jour(db: AsyncSession, journee: JourneeAssistant):
+    """Les tâches que l'IA a préparées pour lui aujourd'hui, la plus récente en dernier."""
+    from app.models.task import Task
+    return list((await db.execute(
+        select(Task).join(PropositionAssistant, PropositionAssistant.tache_preparee_id == Task.id)
+        .where(PropositionAssistant.journee_id == journee.id).order_by(PropositionAssistant.id)
+    )).scalars().all())
+
+
+def a_reprendre(texte: Optional[str], travaux: List) -> Optional[object]:
+    """Le travail qu'il demande de reprendre : le dernier rédigé et terminé."""
+    from app.models.task import TaskStatus, TaskType
+    if not texte or not REPRENDRE.search(texte):
+        return None
+    finis = [t for t in travaux if t.task_type == TaskType.DOCUMENT_WRITING
+             and t.status in (TaskStatus.COMPLETED, TaskStatus.MANUAL_REVIEW, TaskStatus.FAILED)]
+    return finis[-1] if finis else None
+
+
 def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, str], journee: JourneeAssistant,
-                   facteur: float, cafe_du_jour: Dict, refus: int, occupee: Optional[str], now: datetime) -> str:
+                   facteur: float, cafe_du_jour: Dict, refus: int, occupee: Optional[str], now: datetime,
+                   travaux: Optional[List] = None, reprise: Optional[object] = None) -> str:
     ici = cafe.maintenant_paris(now)
     projets = []
     for c in liste:
@@ -286,6 +312,14 @@ def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, st
     analyse = journee.analyse or {}
     pris = "; ".join(analyse.get("pris") or []) or "rien de noté"
     libres = ", ".join(analyse.get("libres") or []) or "non calculé"
+    deja = "; ".join(f"« {t.title.replace('Préparé par l' + chr(39) + 'assistant : ', '')} » ({t.status.value})"
+                     for t in (travaux or [])) or "rien"
+    if reprise is not None:
+        consigne_reprise = (f"\nIl demande de reprendre « {reprise.title.replace('Préparé par l' + chr(39) + 'assistant : ', '')} ». "
+                            "Ne propose PAS de nouvelle action_ia (action_ia = null) : dis-lui en une phrase que tu peux "
+                            "le reprendre avec ses réponses, avec le bouton « Refaire » sous ton message.")
+    else:
+        consigne_reprise = ""
     return f"""Tu es l'assistant du matin d'un créateur indépendant (art numérique, design graphique, technologie ; associations, édition, enseignement). Vous discutez, en français, en vous tutoyant. Tu l'aides à décider quoi faire, UNE chose à la fois, et tu peux agir pour lui.
 
 MAINTENANT : {cafe.JOURS[ici.weekday()]} {ici:%d/%m}, il est {ici:%H:%M}.
@@ -293,6 +327,7 @@ Son calendrier : {etat_du_calendrier(analyse)}
 Ce qui est pris (calendrier et ce qu'il a raconté) : {pris}.
 Temps libre (CALCULÉ, exact : utilise ces chiffres tels quels, ne recalcule pas, n'invente pas d'horaires) : {journee.temps_libre_min} min au total ; créneaux libres : {libres}. Ce sont les SEULS créneaux libres : les trajets, l'attente et la soirée ne sont pas du temps libre (après {a.FIN_DE_JOURNEE} h, on ne compte rien).
 {"L'IA prépare déjà : « " + occupee + " ». Ne propose PAS d'autre action_ia tant que ce n'est pas relu." if occupee else "Aucun travail de l'IA en cours : tu peux proposer une action_ia."}
+Déjà préparé par l'IA aujourd'hui : {deja}. S'il veut qu'un de ces travaux soit refait ou corrigé, ce n'est pas une nouvelle action_ia : il se reprend avec le bouton « Refaire » (ses réponses s'écrivent sous la tâche).{consigne_reprise}
 Refus aujourd'hui : {refus}. {"À 3 refus, n'insiste plus : ne propose plus de projet." if refus < a.MAX_REFUS else "Il a déjà refusé 3 fois : ne propose plus de projet aujourd'hui."}
 
 LE CAFÉ DE CE MATIN
@@ -492,8 +527,10 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     exclus = await a.ecartes(db, user_id, journee)
     noms = dict((await db.execute(select(Project.id, Project.name).where(Project.user_id == user_id))).all())
     occupee = await a.preparation_en_cours(db, user_id)
+    travaux = await travaux_du_jour(db, journee)
+    reprise = a_reprendre(texte if reponse is None else None, travaux)
     systeme = prompt_systeme(liste, exclus, noms, journee, facteur, await _contexte_cafe(db, user_id),
-                             refus, occupee.title if occupee else None, now)
+                             refus, occupee.title if occupee else None, now, travaux, reprise)
     modele = await a.modele_du_choix(db, user_id)
     messages = [{"role": "system", "content": systeme}, *_messages(journee)]
     options = {"temperature": 0.5, **a.llm_limits(modele, a.messages_tokens(messages), SORTIE)}
@@ -542,6 +579,12 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
             proposition_id_cree = nouvelle.id
         else:
             logger.info(f"🧭 Proposition écartée par le code : projet {p.projet_id} non éligible")
+    if reprise is not None:
+        # Ce qu'il vient de dire peut contenir des corrections : elles rejoignent sa réponse sous la tâche
+        notes = (reprise.user_notes or "").strip()
+        if texte.strip() and texte.strip() not in notes:
+            reprise.user_notes = (notes + "\n\n" if notes else "") + f"(dit à l'assistant) {texte.strip()}"
+        tour.action_ia = None
     if (tour.action_ia and occupee is None and action_ouverte is None
             and tour.reponse_a_la_proposition != "pas_aujourdhui"):
         act = tour.action_ia
@@ -560,7 +603,9 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
 
     message = re.sub(r"(?:le )?projet #(\d+)|#(\d+)",
                      lambda m: noms.get(int(m.group(1) or m.group(2)), m.group(0)), tour.message)
-    await _ajouter(journee, "assistant", message, proposition_id=proposition_id_cree, action_id=action_id)
+    await _ajouter(journee, "assistant", message, proposition_id=proposition_id_cree, action_id=action_id,
+                   refaire_id=reprise.id if reprise is not None else None,
+                   refaire_titre=reprise.title.replace("Préparé par l'assistant : ", "")[:120] if reprise is not None else None)
     await db.flush()
     return journee
 

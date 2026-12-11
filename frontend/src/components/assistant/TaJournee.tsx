@@ -191,6 +191,42 @@ const CarteAction = ({ p, occupe, onRepondre, onLancee }: {
   );
 };
 
+/** Reprendre un travail déjà préparé, dans la même tâche (11/12 : l'assistant en créait une autre) */
+const CarteReprise = ({ r, onLancee }: { r: NonNullable<MessageAssistant['refaire']>; onLancee: () => void }) => {
+  const [attente, setAttente] = useState(false);
+  const enCours = ['ready', 'generating'].includes(r.statut.toLowerCase());
+  const refaire = async () => {
+    setAttente(true);
+    try {
+      await tasksService.refaire(r.tache_id);
+      await tasksService.generateTask(r.tache_id);
+      toast.success("C'est reparti, avec tes réponses");
+      onLancee();
+    } catch {
+      // l'intercepteur affiche l'erreur
+    } finally {
+      setAttente(false);
+    }
+  };
+  return (
+    <div className="mt-3 border border-accent p-4">
+      <p className="kicker flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" /> Reprendre</p>
+      <p className="mt-1 text-ink">{r.titre}</p>
+      <p className="mt-1 text-xs text-ink-faint">Avec ce que tu as écrit sous la tâche et ici</p>
+      {enCours ? (
+        <Link to={`/tasks/${r.tache_id}`} className="mt-3 inline-block text-sm text-accent hover:underline">Voir où ça en est</Link>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={refaire} disabled={attente} className={`${boutonPlein} inline-flex items-center gap-1.5`}>
+            {attente ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} Refaire
+          </button>
+          <Link to={`/tasks/${r.tache_id}`} className={bouton}>Relire d'abord</Link>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const Bulle = ({ m, children }: { m: Pick<MessageAssistant, 'role' | 'texte'>; children?: React.ReactNode }) => (
   <div className={`flex ${m.role === 'tom' ? 'justify-end' : 'justify-start'}`}>
     <div className={`max-w-[85%] ${m.role === 'tom' ? 'bg-ink/5 px-4 py-2.5' : ''}`}>
@@ -317,6 +353,7 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
           <Bulle key={`${i}-${m.at ?? ''}`} m={m}>
             {m.proposition && <CarteProposition p={m.proposition} occupe={attente} onRepondre={parler} />}
             {m.action && <CarteAction p={m.action} occupe={attente} onRepondre={parler} onLancee={charger} />}
+            {m.refaire && <CarteReprise r={m.refaire} onLancee={charger} />}
           </Bulle>
         ))}
         {!attente && etat.calendrier.a_inscrire.length > 0 && (

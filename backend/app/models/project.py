@@ -47,6 +47,12 @@ class Project(Base):
 
     ideation_transcript = Column(JSON, nullable=True, default=None)
     ideation_context = Column(JSON, nullable=True, default=None)
+
+    @property
+    def est_cafe(self) -> bool:
+        """Le contenant du café (cf. services/cafe.MARQUE) : ses veilles sont
+        des revues générales, pas celles d'un projet."""
+        return isinstance(self.ideation_context, dict) and bool(self.ideation_context.get("cafe"))
     ideation_completed_at = Column(DateTime(timezone=True), nullable=True)
 
     # Score de maturité du projet (0-100)
