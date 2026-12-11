@@ -61,9 +61,26 @@ const prochaine = (iso: string | null) => {
 
 const REFAISABLES = ['completed', 'manual_review', 'failed'];
 
+/** Ce qui a déjà servi à refaire la tâche (metadata.versions, la plus récente
+ * en dernier) : la réponse au moment du dernier « Refaire » et sa date */
+const derniereVersion = (task: Task): { reponse: string; date?: string; contenu?: string } | null => {
+  const versions = (task.metadata?.versions ?? []) as { reponse?: string; date?: string; contenu?: string }[];
+  const v = versions[versions.length - 1];
+  return v?.reponse ? { reponse: v.reponse, date: v.date, contenu: v.contenu } : null;
+};
+
 export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) => {
-  const [notes, setNotes] = useState(task.user_notes ?? '');
-  const [enregistre, setEnregistre] = useState(task.user_notes ?? '');
+  // 11/12 : après « Refaire », la réponse restait dans la zone comme si rien
+  // ne s'était passé. Ce qui a été appliqué s'affiche à part ; la zone ne garde
+  // que ce qu'il ajoute depuis. En base, la réponse reste entière (tâches en
+  // aval, carnet de projet, fiche .md) : on y ajoute, on n'efface pas.
+  const version = derniereVersion(task);
+  const total = task.user_notes ?? '';
+  const appliquee = version && total.startsWith(version.reponse) ? version.reponse : '';
+  const nouveauInitial = appliquee ? total.slice(appliquee.length).trim() : total;
+  const complet = (n: string) => (appliquee ? (n.trim() ? `${appliquee}\n\n${n.trim()}` : appliquee) : n);
+  const [notes, setNotes] = useState(nouveauInitial);
+  const [enregistre, setEnregistre] = useState(nouveauInitial);
   const [occupe, setOccupe] = useState<'save' | 'projet' | 'refaire' | null>(null);
   const refaisable = task.task_type === 'document_writing' && REFAISABLES.includes(String(task.status).toLowerCase())
     && !!onRefaite;
@@ -89,9 +106,9 @@ export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) 
   const enregistrer = async () => {
     setOccupe('save');
     try {
-      await tasksService.updateTask(task.id, { user_notes: notes });
+      await tasksService.updateTask(task.id, { user_notes: complet(notes) });
       setEnregistre(notes);
-      onSaved?.(notes);
+      onSaved?.(complet(notes));
       toast.success('Réponse enregistrée, et écrite dans la fiche sous la tâche');
     } catch {
       // déjà toastée
@@ -106,9 +123,9 @@ export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) 
     setOccupe('refaire');
     try {
       if (modifie) {
-        await tasksService.updateTask(task.id, { user_notes: notes });
+        await tasksService.updateTask(task.id, { user_notes: complet(notes) });
         setEnregistre(notes);
-        onSaved?.(notes);
+        onSaved?.(complet(notes));
       }
       await tasksService.refaire(task.id);
       await onRefaite?.();
@@ -124,7 +141,7 @@ export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) 
     setOccupe('projet');
     try {
       if (modifie) {
-        await tasksService.updateTask(task.id, { user_notes: notes });
+        await tasksService.updateTask(task.id, { user_notes: complet(notes) });
         setEnregistre(notes);
       }
       const { topics, description } = await tasksService.applyNotesToProject(task.id);
@@ -166,11 +183,27 @@ export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) 
           projet{aDesSujets ? ' et les mots-clés de ses veilles' : ''}.
         </>}
       </p>
+      {appliquee && (
+        <div className="mb-3 border-l-2 border-ink-line pl-3">
+          <p className="text-xs text-ink-faint">
+            ✓ Prise en compte dans la version actuelle{version?.date && <> (refaite le {dateHeure(version.date)})</>}
+          </p>
+          <p className="mt-1 text-sm text-ink-soft whitespace-pre-line">{appliquee}</p>
+          {version?.contenu && (
+            <details className="mt-1 text-xs text-ink-faint">
+              <summary className="cursor-pointer hover:text-ink">Voir la version d'avant</summary>
+              <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-ink-soft max-h-72 overflow-auto">{version.contenu}</pre>
+            </details>
+          )}
+        </div>
+      )}
       <textarea
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
         rows={5}
-        placeholder="Ex. : zone Auvergne-Rhône-Alpes et Bourgogne ; identité visuelle et sites web, pas de signalétique ; marchés entre 3 000 et 40 000 € HT…"
+        placeholder={appliquee
+          ? 'Autre chose à corriger dans cette version ?'
+          : 'Ex. : zone Auvergne-Rhône-Alpes et Bourgogne ; identité visuelle et sites web, pas de signalétique ; marchés entre 3 000 et 40 000 € HT…'}
         className="w-full px-3 py-2 border border-ink-line bg-paper text-sm text-ink focus:border-accent focus:outline-none"
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -195,7 +228,7 @@ export const TaskUserNotes = ({ task, onSaved, onRefaite }: TaskUserNotesProps) 
         </button>
         {!projet?.est_cafe && <button
           onClick={reporter}
-          disabled={!notes.trim() || occupe !== null}
+          disabled={!complet(notes).trim() || occupe !== null}
           title="Réécrit la description du projet avec ta réponse, fait évoluer les mots-clés de ses veilles, et écrit le tout dans la fiche .md"
           className="inline-flex items-center gap-2 px-4 py-2 border border-accent text-accent text-sm font-medium hover:bg-accent hover:text-white disabled:opacity-40 transition-colors"
         >

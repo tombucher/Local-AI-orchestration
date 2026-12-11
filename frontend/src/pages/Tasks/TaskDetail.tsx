@@ -339,7 +339,7 @@ export const TaskDetail = () => {
             </div>
           )}
           {/* Le résultat pose des questions ? C'est ici qu'on y répond. */}
-          <TaskUserNotes key={task.id} task={task}
+          <TaskUserNotes key={`${task.id}-${task.metadata?.versions?.length ?? 0}`} task={task}
             onRefaite={async () => { await generateTask(task.id); await refresh(); }} />
           {isVeilleTask(task.task_type) && (
             <div className="bg-info/5 border border-info/30 p-4 flex items-center justify-between gap-4">
