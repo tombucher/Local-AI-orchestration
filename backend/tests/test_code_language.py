@@ -62,3 +62,17 @@ async def test_projet_python_sans_apercu_de_site(client, auth_headers, db_sessio
     assert data["code"][0]["path"] == "conception-du-moteur-de-transformation-ascii.py"
     assert data["code"][0]["language"] == "py"
     assert any("Python" in a and "index.html" in a for a in data["coherence"])
+
+
+@pytest.mark.asyncio
+async def test_un_document_du_projet_s_ouvre(client, auth_headers, db_session):
+    """12/12 : un clic sur un document de « Ce que le projet a produit » n'ouvrait rien."""
+    from app.models.task import Task, TaskStatus, TaskType
+
+    pid = (await client.post("/api/v1/projects/", json={"name": "Microtypo", "type": "personal"},
+                             headers=auth_headers)).json()["id"]
+    db_session.add(Task(project_id=pid, title="Documentation utilisateur", task_type=TaskType.DOCUMENT_WRITING,
+                        status=TaskStatus.COMPLETED, generated_code="# Guide\n\nInstaller le script dans InDesign."))
+    await db_session.commit()
+    data = (await client.get(f"/api/v1/projects/{pid}/files", headers=auth_headers)).json()
+    assert "Installer le script" in data["documents"][0]["content"]

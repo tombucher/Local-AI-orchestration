@@ -1656,8 +1656,9 @@ async def get_project_files(
             for f in files.code
         ],
         "documents": [
+            # Avec leur contenu : un clic sur un document n'ouvrait rien (12/12)
             {"path": f.path, "task_id": f.task_id, "task_title": f.task_title,
-             "kind": f.kind, "size": len(f.content)}
+             "kind": f.kind, "size": len(f.content), "content": f.content}
             for f in files.documents
         ],
         "coherence": files.coherence,

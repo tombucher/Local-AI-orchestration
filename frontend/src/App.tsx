@@ -26,6 +26,7 @@ import { Resumes } from './pages/Resumes';
 import { Assistant } from './pages/Assistant';
 import { Conversation } from './pages/Conversation';
 import { BriefingNotifier } from './components/Layout/BriefingNotifier';
+import { Toaster } from 'react-hot-toast';
 
 function App() {
   const { isAuthenticated, checkAuth } = useAuthStore();
@@ -38,6 +39,20 @@ function App() {
   return (
     <BrowserRouter>
       <BriefingNotifier />
+      {/* 12/12 : aucun conteneur n'était monté — les ~300 toast() de l'app
+          (confirmations, erreurs de l'API) ne s'affichaient nulle part */}
+      <Toaster
+        position="bottom-center"
+        toastOptions={{
+          duration: 5000,
+          style: {
+            background: '#FFFEFB', color: '#1C1917', border: '1px solid #1C1917', borderRadius: 0,
+            fontFamily: '"Archivo Variable", system-ui, sans-serif', fontSize: '0.875rem', maxWidth: 520,
+          },
+          success: { iconTheme: { primary: '#4D7C5F', secondary: '#FFFEFB' } },
+          error: { duration: 8000, iconTheme: { primary: '#E2492F', secondary: '#FFFEFB' } },
+        }}
+      />
       <Routes>
         {/* Route racine : redirect selon auth */}
         <Route

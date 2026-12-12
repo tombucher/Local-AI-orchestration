@@ -293,7 +293,10 @@ export const ProjectDetail = () => {
             />
           )}
 
-          {onglet === 'production' && <ProjectOutputs projectId={project.id} afficherSiVide />}
+          {onglet === 'production' && (
+            <ProjectOutputs projectId={project.id} afficherSiVide sourcePath={project.source_path}
+              onRange={() => fetchProject(project.id)} />
+          )}
 
           {onglet === 'documents' && <ProjectDocuments projectId={project.id} />}
 

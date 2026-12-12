@@ -8,6 +8,13 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 12 décembre 2026 — les fichiers produits : lire, télécharger, savoir où ils sont
+
+Retour de Tom (projet « Script microtypographie française InDesign ») : un clic sur un document de l'onglet Production n'ouvrait rien ; pas de téléchargement fichier par fichier ; il ne savait pas où étaient les fichiers.
+- `/projects/{id}/files` renvoie aussi le contenu des documents ; un document s'ouvre (rendu Markdown), un fichier de code aussi, avec « Télécharger » et « Ouvrir la tâche ».
+- L'onglet dit où sont les fichiers : `~/Documents/<dossier du projet>/Production` (recopiés à chaque synchronisation) si le projet a sa fiche .md ; sinon « Pour l'instant, ces fichiers ne sont que dans l'outil » + « Les écrire dans mon dossier de projets » (= `write-md` : dossier, fiche, Production/).
+- **Aucun `<Toaster>` n'était monté** : les confirmations et erreurs (`toast()`, y compris celles de l'intercepteur de l'API) ne s'affichaient nulle part. Monté dans `App.tsx`, en bas au centre, aux couleurs du journal.
+
 ## 🗓 11 décembre 2026 — une veille récurrente = une tâche
 
 Remarque de Tom : chaque passage d'une veille créait une nouvelle tâche (« Veille — X · date ») ; 36 tâches de veille pour 18 veilles chez lui. Les résultats sont rangés par veille (et rattachés à la tâche du passage).

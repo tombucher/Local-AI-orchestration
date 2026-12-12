@@ -10,9 +10,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bug, ClipboardCopy, Download, Eye, EyeOff, FileCode2, FileText, Package, RefreshCw, Rss } from 'lucide-react';
+import { AlertTriangle, Bug, ClipboardCopy, Download, Eye, EyeOff, FileCode2, FileText, FolderOpen, Package, RefreshCw, Rss, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import api from '../../services/api';
+import api, { extractErrorMessage } from '../../services/api';
+import { projectFoldersApi } from '../../services/projectFoldersApi';
+import { MarkdownViewer } from '../tasks/taskTypeUtils';
 import { assemblerApercu, MARQUE_SONDE, pageInutilisable, preparerApercu, type MessageConsole } from '../../utils/apercu';
 
 interface CodeFile {
@@ -30,6 +33,7 @@ interface DocumentFile {
   task_title: string;
   kind: 'document' | 'veille';
   size: number;
+  content: string;
 }
 
 interface ProjectFilesResponse {
@@ -65,14 +69,34 @@ interface Props {
   projectId: number;
   /** Dans son onglet : dire qu'il n'y a encore rien, plutôt que ne rien afficher */
   afficherSiVide?: boolean;
+  /** Fiche .md du projet (chemin sous ~/Documents) : ses fichiers sont alors dans Production/ */
+  sourcePath?: string | null;
+  /** Après « Ranger dans mon dossier de projets » */
+  onRange?: () => void;
 }
 
-export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => {
+/** Un fichier enregistré sur le Mac, depuis le navigateur */
+const telechargerFichier = (chemin: string, contenu: string) => {
+  const url = URL.createObjectURL(new Blob([contenu], { type: 'text/plain;charset=utf-8' }));
+  const lien = document.createElement('a');
+  lien.href = url;
+  lien.download = chemin.split('/').pop() || 'fichier.txt';
+  lien.click();
+  URL.revokeObjectURL(url);
+};
+
+const dossierProduction = (sourcePath: string) => {
+  const dossier = sourcePath.split('/').slice(0, -1).join('/');
+  return `~/Documents/${dossier}/Production`;
+};
+
+export const ProjectOutputs = ({ projectId, afficherSiVide = false, sourcePath, onRange }: Props) => {
   const [data, setData] = useState<ProjectFilesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [apercu, setApercu] = useState(false);
   const [ouvert, setOuvert] = useState<string | null>(null);
   const [telechargement, setTelechargement] = useState(false);
+  const [rangement, setRangement] = useState(false);
   const [diagnostic, setDiagnostic] = useState(false);
   const [consoleApercu, setConsoleApercu] = useState<MessageConsole[]>([]);
   const cadre = useRef<HTMLIFrameElement>(null);
@@ -196,7 +220,24 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
     ) : null;
   }
 
-  const fichierOuvert = data.code.find((f) => f.path === ouvert);
+  const fichierOuvert: (CodeFile | DocumentFile) | undefined =
+    data.code.find((f) => f.path === ouvert) ?? data.documents.find((f) => f.path === ouvert);
+  const estDocument = !!fichierOuvert && 'kind' in fichierOuvert;
+
+  // « Où sont rangés ces fichiers ? » : dans l'outil seulement, tant que le projet
+  // n'a pas son dossier ; ensuite, recopiés dans Production/ à chaque synchronisation
+  const ranger = async () => {
+    setRangement(true);
+    try {
+      const r = await projectFoldersApi.writeProject(projectId);
+      toast.success(`Rangé dans ${r.display} : fiche et dossier Production/ (${r.exported} fichiers)`, { duration: 8000 });
+      onRange?.();
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setRangement(false);
+    }
+  };
 
   return (
     <div className="bg-paper-card shadow-card border border-ink-line p-6 mb-6">
@@ -207,8 +248,23 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
             <h2 className="font-display text-xl text-ink">Ce que le projet a produit</h2>
             <p className="text-sm text-ink-soft mt-1">
               Les fichiers de code assemblés selon le plan, les documents et les veilles —
-              à voir ici, ou à télécharger d'un bloc.
+              clique pour les lire, ou télécharge-les d'un bloc.
             </p>
+            {sourcePath ? (
+              <p className="text-sm text-ink mt-2 flex items-center gap-1.5">
+                <FolderOpen className="w-4 h-4 text-ink-faint shrink-0" />
+                Sur ton Mac : <code className="font-mono text-xs bg-paper-warm px-1">{dossierProduction(sourcePath)}</code>
+                <span className="text-ink-faint">(mis à jour tout seul)</span>
+              </p>
+            ) : (
+              <p className="text-sm text-ink-soft mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <FolderOpen className="w-4 h-4 text-ink-faint shrink-0" />
+                Pour l'instant, ces fichiers ne sont que dans l'outil.
+                <button onClick={ranger} disabled={rangement} className="text-accent hover:underline disabled:opacity-50">
+                  {rangement ? 'Rangement…' : 'Les écrire dans mon dossier de projets'}
+                </button>
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -400,10 +456,15 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
               {data.documents.map((f) => {
                 const Icone = f.kind === 'veille' ? Rss : FileText;
                 return (
-                  <li key={f.path} className="flex items-center gap-3 py-2 min-w-0">
-                    <Icone className="w-4 h-4 shrink-0 text-ink-faint" />
-                    <span className="text-sm truncate">{f.task_title}</span>
-                    <span className="ml-auto text-xs text-ink-faint shrink-0">{formatTaille(f.size)}</span>
+                  <li key={f.path}>
+                    <button
+                      onClick={() => setOuvert((p) => (p === f.path ? null : f.path))}
+                      className={`w-full flex items-center gap-3 py-2 min-w-0 text-left hover:text-accent ${ouvert === f.path ? 'text-accent' : ''}`}
+                    >
+                      <Icone className="w-4 h-4 shrink-0 text-ink-faint" />
+                      <span className="text-sm truncate">{f.task_title}</span>
+                      <span className="ml-auto text-xs text-ink-faint shrink-0">{formatTaille(f.size)}</span>
+                    </button>
                   </li>
                 );
               })}
@@ -413,9 +474,32 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false }: Props) => 
       </div>
 
       {fichierOuvert && (
-        <pre className="mt-4 max-h-96 overflow-auto border border-ink-line bg-paper-warm p-4 text-xs font-mono whitespace-pre">
-          {fichierOuvert.content}
-        </pre>
+        <div className="mt-4 border border-ink-line">
+          <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-ink-line bg-paper-card text-sm">
+            <span className="font-mono text-xs truncate min-w-0">{fichierOuvert.path}</span>
+            <Link to={`/tasks/${fichierOuvert.task_id}`} className="text-xs text-ink-soft hover:text-accent shrink-0">
+              Ouvrir la tâche →
+            </Link>
+            <button
+              onClick={() => telechargerFichier(fichierOuvert.path, fichierOuvert.content)}
+              className="ml-auto inline-flex items-center gap-1.5 text-xs text-ink hover:text-accent shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" /> Télécharger
+            </button>
+            <button onClick={() => setOuvert(null)} title="Fermer" className="text-ink-faint hover:text-ink shrink-0">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {estDocument ? (
+            <div className="max-h-[32rem] overflow-auto bg-paper p-5">
+              <MarkdownViewer content={fichierOuvert.content} />
+            </div>
+          ) : (
+            <pre className="max-h-96 overflow-auto bg-paper-warm p-4 text-xs font-mono whitespace-pre">
+              {fichierOuvert.content}
+            </pre>
+          )}
+        </div>
       )}
     </div>
   );
