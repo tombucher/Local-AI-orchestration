@@ -117,12 +117,17 @@ services:
     volumes:
       - ./backend:/app
       - /app/__pycache__
-      # Dossier du Mac où l'on choisit son dossier de projets (Paramètres) : une
-      # fiche .md par projet. Pour partager un autre dossier, définir
-      # PROJECTS_HOST_DIR dans .env.
-      - ${PROJECTS_HOST_DIR:-${HOME}/Documents}:/mac
+      # La boîte Projets : le seul dossier du Mac que le serveur (et donc l'IA)
+      # voit. Une fiche .md par projet, ce que l'outil produit dans Production/.
+      # PROJECTS_HOST_DIR (défaut ~/Documents) est la base des chemins ;
+      # PROJECTS_SUBDIR restreint le partage à un sous-dossier (ex. « task
+      # management/Projets ») monté au même chemin, pour que les chemins des
+      # projets ne changent pas. Vide : toute la base est partagée.
+      - type: bind
+        source: ${PROJECTS_HOST_DIR:-${HOME}/Documents}/${PROJECTS_SUBDIR:-}
+        target: /mac/${PROJECTS_SUBDIR:-}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"  # l'API ne répond qu'au Mac lui-même ; le téléphone passe par le front (proxy)
     # Toutes les variables de .env (clés API, modèle rapide, CORS…) sont transmises ;
     # celles ci-dessous sont recalculées pour le réseau Docker.
     env_file:

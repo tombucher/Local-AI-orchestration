@@ -434,6 +434,7 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
         manifeste = {}
 
     change = False
+    ecrits = []
     for f in fichiers:
         rel = safe_path(f.path)
         if not rel:
@@ -457,7 +458,11 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
         manifeste[rel] = voulu
         manifeste.pop(f"{rel}#signale", None)
         report.exported.append(f"{project.name} — {rel}")
+        ecrits.append(f"{SORTIES}/{rel}")
         change = True
+    if ecrits:
+        from app.services.boite_projets import noter  # import circulaire sinon
+        noter(project, "l'outil", "a écrit sur ton Mac", ecrits)
     if change:
         _ecrire_atomique(chemin_manifeste, json.dumps(manifeste, ensure_ascii=False, indent=1))
 

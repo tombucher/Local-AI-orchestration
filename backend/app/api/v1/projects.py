@@ -1662,6 +1662,8 @@ async def get_project_files(
             for f in files.documents
         ],
         "coherence": files.coherence,
+        # La boîte Projets (13/12) : ce que l'IA a lu ou écrit, le plus récent d'abord
+        "journal": (project.file_journal or [])[:10],
     }
 
 

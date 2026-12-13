@@ -1,0 +1,207 @@
+"""
+La boîte Projets (retour de Tom, 13/12) : l'IA locale lit les fichiers du projet
+dont il parle, au lieu de répondre « je n'ai pas accès à tes fichiers ».
+
+Les garde-fous ne dépendent pas du modèle :
+- le serveur tourne dans Docker et ne voit que le dossier partagé (PROJECTS_MOUNT) ;
+  chaque chemin est revérifié pour rester dedans (project_folders.inside_mount) ;
+- ici, on ne fait que LIRE ; l'écriture reste celle de Production/ (project_folders._exporter),
+  qui n'écrase jamais un fichier retouché à la main et ne supprime rien ;
+- rien ne s'exécute : l'IA écrit des scripts, Tom les lance ;
+- tout ce qui est lu ou écrit est noté dans le journal du projet (Project.file_journal),
+  affiché dans son onglet Production.
+"""
+
+import logging
+import re
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.project import Project, ProjectStatus
+from app.services import project_folders as pf
+from app.services.project_export import collect_project_files
+
+logger = logging.getLogger(__name__)
+
+BUDGET = 22000            # caractères de fichiers donnés au modèle (~6 000 jetons)
+PAR_FICHIER = 5000        # un fichier long est coupé
+LIGNES_DE_CODE = 60       # d'un fichier de code : l'en-tête, où sont l'usage et l'installation
+MAX_LUS_SUR_DISQUE = 40
+MAX_TAILLE_LUE = 200 * 1024
+TEXTES = {".md", ".txt", ".markdown", ".csv", ".json", ".jsx", ".js", ".ts", ".py", ".html", ".css", ".yml", ".yaml"}
+DOCUMENTS = {".md", ".txt", ".markdown"}
+MAX_JOURNAL = 40
+VIDES = {
+    "projet", "projets", "pour", "avec", "dans", "sans", "mon", "mes", "les", "des", "une", "sur", "est",
+    "faire", "fait", "nouveau", "nouvelle", "petit", "petite", "grand", "comment", "quoi", "tous", "tout",
+}
+
+
+# ------------------------------------------------------- de quel projet il parle --
+
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texte.lower()) if not unicodedata.combining(c))
+
+
+def _mots(texte: str) -> List[str]:
+    return [m for m in re.findall(r"[a-z0-9]+", _sans_accents(texte)) if len(m) >= 4 and m not in VIDES]
+
+
+def projets_evoques(texte: str, projets: Sequence[Project], maximum: int = 2) -> List[Project]:
+    """Les projets dont le nom est cité dans `texte`, le plus net d'abord.
+
+    Un mot du nom vaut d'autant plus qu'il est rare parmi les noms de ses projets
+    (« microtypographie » désigne un projet, « script » plusieurs). « micro
+    typographie » en deux mots se reconnaît aussi (texte sans espaces).
+    """
+    dits = set(_mots(texte))
+    compact = re.sub(r"[^a-z0-9]", "", _sans_accents(texte))
+    noms = {p.id: set(_mots(p.name)) for p in projets}
+    frequence = {}
+    for mots in noms.values():
+        for m in mots:
+            frequence[m] = frequence.get(m, 0) + 1
+    scores = []
+    for p in projets:
+        score = sum(1 / frequence[m] for m in noms[p.id]
+                    if m in dits or (len(m) >= 8 and m in compact))
+        if score >= 1:
+            scores.append((score, p))
+    scores.sort(key=lambda sp: -sp[0])
+    return [p for _, p in scores[:maximum]]
+
+
+async def projets_de(db: AsyncSession, user_id: int) -> List[Project]:
+    projets = (await db.execute(select(Project).where(
+        Project.user_id == user_id, Project.status != ProjectStatus.ARCHIVED))).scalars().all()
+    return [p for p in projets if not p.est_cafe]
+
+
+# ------------------------------------------------------------------ où, quoi --
+
+def dossier_du_projet(projet: Project) -> Optional[Path]:
+    """Son dossier sur le Mac (vu depuis Docker), s'il en a un."""
+    if not projet.source_path or not pf.mount_available():
+        return None
+    try:
+        dossier = pf.inside_mount(projet.source_path).parent
+    except ValueError:
+        return None
+    return dossier if dossier.is_dir() else None
+
+
+async def emplacement(db: AsyncSession, projet: Project) -> str:
+    """Où sont ses fichiers, en mots pour lui."""
+    dossier = dossier_du_projet(projet)
+    if dossier is not None:
+        rel = pf.relative(dossier)
+        return (f"Sur son Mac, dans le dossier du projet : {pf.display_path(rel)} ; ce que l'outil a produit "
+                f"est recopié dans {pf.display_path(rel + '/' + pf.SORTIES)} (mis à jour tout seul).")
+    racine = await pf.user_root(db, projet.user_id)
+    ou = (f" ; ils arriveront alors dans {pf.display_path(pf.relative(racine))}/<nom du projet>/{pf.SORTIES}"
+          if racine is not None else " (il doit d'abord choisir son dossier de projets dans Paramètres)")
+    return ("Pas encore sur son Mac : ils ne sont que dans l'outil, onglet Production du projet, où il peut les "
+            "ouvrir et les télécharger un par un ou en .zip. Le lien « Les écrire dans mon dossier de projets », "
+            f"dans ce même onglet, les écrit sur son Mac{ou}.")
+
+
+def _fichiers_sur_le_disque(dossier: Path) -> List[Path]:
+    """Ce qu'il a lui-même mis dans le dossier du projet (Production/ vient de l'outil)."""
+    trouves = []
+    for chemin in sorted(dossier.rglob("*")):
+        rel = chemin.relative_to(dossier)
+        if any(part.startswith(".") or part == pf.SORTIES for part in rel.parts):
+            continue
+        if chemin.is_file():
+            trouves.append(chemin)
+        if len(trouves) >= MAX_LUS_SUR_DISQUE:
+            break
+    return trouves
+
+
+def _coupe(texte: str, limite: int) -> str:
+    texte = texte.strip()
+    return texte if len(texte) <= limite else texte[:limite].rstrip() + "\n[… la suite est coupée]"
+
+
+def _taille(n: int) -> str:
+    return f"{n} o" if n < 1024 else f"{round(n / 1024)} Ko"
+
+
+def _pertinence(question: str, nom: str, texte: str) -> int:
+    """Combien de mots de sa question le fichier contient : « comment lancer le
+    script » doit faire passer le document d'installation avant le référentiel
+    (13/12 : coupé par le budget, c'était justement celui qui répondait)."""
+    mots = set(_mots(question))
+    if not mots:
+        return 0
+    contenu = set(_mots(nom + " " + texte))
+    return sum(1 for m in mots if m in contenu or any(c.startswith(m[:6]) for c in contenu if len(m) >= 6))
+
+
+async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGET,
+                          question: str = "") -> Tuple[str, List[str]]:
+    """Le dossier du projet tel qu'on le donne au modèle, et la liste des fichiers lus.
+    `question` : ce qu'il demande, pour lire d'abord les fichiers qui en parlent."""
+    produits = await collect_project_files(db, projet)
+    lignes = [f"Où sont ses fichiers : {await emplacement(db, projet)}"]
+    if produits.all:
+        lignes.append("Fichiers produits par l'outil (onglet Production) :")
+        lignes += [f"- {f.path} ({'code' if f.kind == 'code' else 'document'}, {_taille(len(f.content))}) "
+                   f"— tâche « {f.task_title} »" for f in produits.all]
+    else:
+        lignes.append("L'outil n'a encore produit aucun fichier pour ce projet.")
+
+    a_lire: List[Tuple[str, str]] = []           # (nom affiché, texte)
+    dossier = dossier_du_projet(projet)
+    sur_le_disque = []
+    if dossier is not None:
+        for chemin in _fichiers_sur_le_disque(dossier):
+            rel = chemin.relative_to(dossier).as_posix()
+            sur_le_disque.append(f"- {rel} ({_taille(chemin.stat().st_size)})")
+            if chemin.suffix.lower() in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
+                try:
+                    a_lire.append((f"{rel} (sur son Mac)", chemin.read_text(encoding="utf-8", errors="replace")))
+                except OSError as e:
+                    logger.warning(f"📦 {chemin} illisible : {e}")
+    if sur_le_disque:
+        lignes.append("Dans le dossier du projet sur son Mac (hors Production) :")
+        lignes += sur_le_disque
+
+    # Les documents d'abord (c'est là qu'on explique), puis l'en-tête du code
+    documents = [(f.path, f.content) for f in produits.documents]
+    documents += [(n, t) for n, t in a_lire if Path(n.split(" ")[0]).suffix.lower() in DOCUMENTS]
+    ordre = sorted(documents, key=lambda nt: -_pertinence(question, *nt))   # stable : sinon l'ordre du projet
+    ordre += [(n, t) for n, t in a_lire if Path(n.split(" ")[0]).suffix.lower() not in DOCUMENTS]
+    ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
+               "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code]
+    lus, contenus, reste = [], [], budget
+    for nom, texte in ordre:
+        if reste < 400:
+            break
+        extrait = _coupe(texte, min(PAR_FICHIER, reste))
+        contenus.append(f"=== {nom} ===\n{extrait}")
+        lus.append(nom.split(" (")[0])
+        reste -= len(extrait)
+    if contenus:
+        lignes.append("\nCONTENU DES FICHIERS :")
+        lignes += contenus
+    return "\n".join(lignes), lus
+
+
+# ------------------------------------------------------------------- journal --
+
+def noter(projet: Project, qui: str, action: str, fichiers: Iterable[str], now: Optional[datetime] = None) -> None:
+    """Ce que l'IA a lu ou écrit, en tête du journal du projet."""
+    fichiers = list(dict.fromkeys(fichiers))
+    if not fichiers:
+        return
+    entree = {"date": (now or datetime.now(timezone.utc)).isoformat(), "qui": qui, "action": action,
+              "fichiers": fichiers[:30]}
+    # Nouvelle liste : SQLAlchemy ne voit pas une modification sur place d'un JSON
+    projet.file_journal = [entree, *(projet.file_journal or [])][:MAX_JOURNAL]

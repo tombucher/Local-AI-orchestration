@@ -41,7 +41,12 @@ interface ProjectFilesResponse {
   code: CodeFile[];
   documents: DocumentFile[];
   coherence: string[];
+  /** La boîte Projets : ce que l'IA a lu ou écrit, le plus récent d'abord */
+  journal?: { date: string; qui: string; action: string; fichiers: string[] }[];
 }
+
+const quand = (iso: string) =>
+  new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const formatTaille = (o: number) => (o < 1024 ? `${o} o` : `${Math.round(o / 1024)} Ko`);
 
@@ -499,6 +504,21 @@ export const ProjectOutputs = ({ projectId, afficherSiVide = false, sourcePath, 
               {fichierOuvert.content}
             </pre>
           )}
+        </div>
+      )}
+
+      {data.journal && data.journal.length > 0 && (
+        <div className="mt-6">
+          <h3 className="text-xs uppercase tracking-wider text-ink-faint mb-2">Ce que l'IA a lu ou écrit</h3>
+          <ul className="text-xs text-ink-soft space-y-1">
+            {data.journal.slice(0, 5).map((e, i) => (
+              <li key={i}>
+                <span className="text-ink-faint">{quand(e.date)}</span> — {e.qui} {e.action} :{' '}
+                <span className="font-mono">{e.fichiers.slice(0, 4).join(', ')}</span>
+                {e.fichiers.length > 4 && ` et ${e.fichiers.length - 4} autre${e.fichiers.length > 5 ? 's' : ''}`}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

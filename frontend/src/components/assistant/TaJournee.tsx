@@ -11,6 +11,7 @@ import { Bot, CalendarPlus, Clock, Loader2, Send, Sparkles, User } from 'lucide-
 import toast from 'react-hot-toast';
 import { assistantApi } from '../../services/assistantApi';
 import { tasksService } from '../../services/tasks';
+import { MarkdownViewer } from '../tasks/taskTypeUtils';
 import {
   Aujourdhui, Bilan, CreneauAInscrire, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
 } from '../../types/assistant.types';
@@ -227,10 +228,17 @@ const CarteReprise = ({ r, onLancee }: { r: NonNullable<MessageAssistant['refair
   );
 };
 
+const MISE_EN_FORME = /\*\*|`|^\s*(\d+\.|-) /m;
+
 const Bulle = ({ m, children }: { m: Pick<MessageAssistant, 'role' | 'texte'>; children?: React.ReactNode }) => (
   <div className={`flex ${m.role === 'tom' ? 'justify-end' : 'justify-start'}`}>
     <div className={`max-w-[85%] ${m.role === 'tom' ? 'bg-ink/5 px-4 py-2.5' : ''}`}>
-      <p className="text-ink whitespace-pre-line">{m.texte}</p>
+      {m.role !== 'tom' && MISE_EN_FORME.test(m.texte) ? (
+        // Une réponse d'après le dossier d'un projet : étapes numérotées, chemins (13/12)
+        <MarkdownViewer content={m.texte} />
+      ) : (
+        <p className="text-ink whitespace-pre-line">{m.texte}</p>
+      )}
       {children}
     </div>
   </div>

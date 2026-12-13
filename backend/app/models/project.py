@@ -62,6 +62,9 @@ class Project(Base):
     # de projets de l'utilisateur) et empreinte de la dernière version importée
     source_path = Column(String(1000), nullable=True, index=True)
     source_hash = Column(String(64), nullable=True)
+    # La boîte Projets (13/12) : ce que l'IA a lu ou écrit dans les fichiers du
+    # projet, le plus récent d'abord ({date, qui, action, fichiers}) ; cf. services/boite_projets
+    file_journal = Column(JSON, nullable=True)
     # Espace (Recherche, Pro, Mairie…) : le dossier qui contient le dossier du
     # projet ; choisi à la main pour un projet sans fiche. None = sans espace.
     space = Column(String(120), nullable=True, index=True)

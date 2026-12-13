@@ -8,6 +8,16 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 13 décembre 2026 — la boîte Projets : l'IA lit les fichiers de ses projets
+
+Retour de Tom : au café, « où sont les fichiers du projet de micro typographie, comment lancer le script ? » → « je n'ai pas accès à tes fichiers ». Le café ne recevait que le résumé des projets.
+- `services/boite_projets.py` : `projets_evoques` (nom du projet cité, mots rares pesés plus, « micro typographie » en deux mots reconnu) ; `lire_le_dossier` donne au modèle où sont les fichiers (`~/Documents/…/Production` ou « pas encore sur son Mac »), la liste, puis le contenu — documents les plus proches de sa question d'abord (sinon le guide d'installation était coupé par le budget), en-tête des fichiers de code, ce qu'il a déposé lui-même dans le dossier du projet (hors fichiers cachés et Production/).
+- Café (`assistant_conversation.dossiers_evoques`) : le projet cité dans ses 3 derniers messages ; consigne « réponds d'après ces fichiers, étapes une par ligne, manipulations UNIQUEMENT celles des fichiers, jamais « je n'ai pas accès » » ; schéma long (`SCHEMA_TOUR_DOSSIER`, 1 800 car.). Essai réel (qwen4) : réponse fidèle au guide (dossier Scripts, Fenêtre > Utilitaires > Scripts) ; au premier essai il avait ajouté de mémoire un menu d'Illustrator → consigne resserrée.
+- Journal : `projects.file_journal` (migration `add_project_file_journal`) — le café « a lu », la synchro « a écrit sur ton Mac » ; affiché en bas de l'onglet Production.
+- Les réponses du café avec étapes ou `chemins` s'affichent en Markdown (TaJournee).
+- **Garde-fous** (indépendants du modèle) : Docker ne voit plus que `PROJECTS_SUBDIR` (« task management/Projets » dans le .env de Tom), monté au même chemin pour que les `source_path` ne changent pas (22 fiches vérifiées) ; lecture seule ici, l'écriture reste Production/ sans écraser un fichier retouché ; rien ne s'exécute. Port de l'API lié à 127.0.0.1 (le téléphone passe par le proxy du front).
+- Constat : le guide du projet 232 parle de `MicrotypographieFrancaise.jsx`, le fichier produit s'appelle `microtypographie-fr.jsx`.
+
 ## 🗓 12 décembre 2026 — les fichiers produits : lire, télécharger, savoir où ils sont
 
 Retour de Tom (projet « Script microtypographie française InDesign ») : un clic sur un document de l'onglet Production n'ouvrait rien ; pas de téléchargement fichier par fichier ; il ne savait pas où étaient les fichiers.

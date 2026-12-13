@@ -12,10 +12,11 @@ compte : seulement de vrais projets éligibles, un temps libre jamais inventé
 (plafonné), un seul travail de l'IA à la fois, refus notés comme avant.
 """
 import asyncio
+import copy
 import logging
 import re
 from datetime import date, datetime, time as time_, timedelta, timezone
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Tuple
 
 from ollama import Client
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -25,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.assistant import JourneeAssistant, PropositionAssistant
 from app.models.project import Project
 from app.services import assistant as a
+from app.services import boite_projets as boite
 from app.services import calendrier
 from app.services import cafe
 
@@ -109,6 +111,13 @@ class Tour(BaseModel):
         return v
 
 SCHEMA_TOUR = Tour.model_json_schema()
+# Quand il parle d'un projet dont on a lu le dossier : la réponse peut être des étapes
+MAX_MESSAGE_DOSSIER = 1800
+SORTIE_DOSSIER = 1800
+SCHEMA_TOUR_DOSSIER = copy.deepcopy(SCHEMA_TOUR)
+SCHEMA_TOUR_DOSSIER["properties"]["message"].update(
+    maxLength=MAX_MESSAGE_DOSSIER,
+    description="Ta réponse, en le tutoyant ; des étapes si c'est utile, une par ligne")
 
 
 # ------------------------------------------------- le temps, calculé par le code --
@@ -292,7 +301,8 @@ def a_reprendre(texte: Optional[str], travaux: List) -> Optional[object]:
 
 def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, str], journee: JourneeAssistant,
                    facteur: float, cafe_du_jour: Dict, refus: int, occupee: Optional[str], now: datetime,
-                   travaux: Optional[List] = None, reprise: Optional[object] = None) -> str:
+                   travaux: Optional[List] = None, reprise: Optional[object] = None,
+                   dossiers: Optional[List[Tuple[str, str]]] = None) -> str:
     ici = cafe.maintenant_paris(now)
     projets = []
     for c in liste:
@@ -320,6 +330,16 @@ def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, st
                             "le reprendre avec ses réponses, avec le bouton « Refaire » sous ton message.")
     else:
         consigne_reprise = ""
+    if dossiers:
+        lus = "\n\n".join(f"LE DOSSIER DU PROJET « {nom} » (ses vrais fichiers, que tu as sous les yeux)\n{texte}"
+                          for nom, texte in dossiers)
+        consigne_dossier = f"""
+
+{lus}
+
+IL PARLE DE CE PROJET : tu as lu son dossier ci-dessus. Pour savoir où sont ses fichiers, ce qu'ils contiennent ou comment s'en servir (installer, lancer), réponds d'après ces fichiers : donne-lui la réponse elle-même (où sont les fichiers, puis les étapes, une par ligne), pas seulement le nom du document, et dis en une fin de phrase dans quel fichier tu l'as lu. Ne dis JAMAIS que tu n'as pas accès à ses fichiers. Les manipulations (menus, chemins, raccourcis) : UNIQUEMENT celles écrites dans ces fichiers, recopiées telles quelles ; n'en ajoute aucune de mémoire. Si ce qu'il cherche n'y est pas, dis que tu ne le trouves pas dans le projet, sans inventer. Ici le message peut être plus long : chaque étape sur sa propre ligne, numérotée (« 1. … »), avec un vrai retour à la ligne ; les chemins et noms de fichiers entre `accents graves`."""
+    else:
+        consigne_dossier = ""
     return f"""Tu es l'assistant du matin d'un créateur indépendant (art numérique, design graphique, technologie ; associations, édition, enseignement). Vous discutez, en français, en vous tutoyant. Tu l'aides à décider quoi faire, UNE chose à la fois, et tu peux agir pour lui.
 
 MAINTENANT : {cafe.JOURS[ici.weekday()]} {ici:%d/%m}, il est {ici:%H:%M}.
@@ -351,7 +371,27 @@ COMMENT FAIRE
 - S'il répond à ta dernière proposition, classe sa réponse dans reponse_a_la_proposition (oui, autre_chose, pas_en_ce_moment = ce projet ne l'intéresse pas ces temps-ci, pas_aujourdhui = il ne veut plus rien faire aujourd'hui) ; sinon null.
 - intention d'abord : « agir » dès que tu peux préparer quelque chose d'utile (c'est le cas le plus fréquent), et alors action_ia est OBLIGATOIRE ; « proposer » remplit proposition ; « question » seulement s'il te manque vraiment une information.
 - UNE seule chose par tour : une action OU une proposition OU une question.
-- message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation."""
+- message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation.{consigne_dossier}"""
+
+
+async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssistant) -> List[Tuple[str, str, Project]]:
+    """Le dossier du projet dont il parle (« où sont les fichiers du projet de
+    micro typographie ? », 13/12) : son dernier message d'abord, sinon les deux
+    d'avant (« et le deuxième fichier ? » parle encore du même projet)."""
+    projets = await boite.projets_de(db, user_id)
+    paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"]
+    evoques = []
+    for texte in reversed(paroles[-3:]):
+        evoques = boite.projets_evoques(texte, projets)
+        if evoques:
+            break
+    question = " ".join(paroles[-2:])
+    dossiers = []
+    for projet in evoques:
+        texte, lus = await boite.lire_le_dossier(db, projet, boite.BUDGET // len(evoques), question)
+        boite.noter(projet, "le café", "a lu", lus)
+        dossiers.append((projet.name, texte, projet))
+    return dossiers
 
 
 async def _contexte_cafe(db: AsyncSession, user_id: int) -> Dict:
@@ -529,13 +569,16 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     occupee = await a.preparation_en_cours(db, user_id)
     travaux = await travaux_du_jour(db, journee)
     reprise = a_reprendre(texte if reponse is None else None, travaux)
+    dossiers = await dossiers_evoques(db, user_id, journee) if reponse is None else []
     systeme = prompt_systeme(liste, exclus, noms, journee, facteur, await _contexte_cafe(db, user_id),
-                             refus, occupee.title if occupee else None, now, travaux, reprise)
+                             refus, occupee.title if occupee else None, now, travaux, reprise,
+                             [(nom, texte) for nom, texte, _ in dossiers])
     modele = await a.modele_du_choix(db, user_id)
     messages = [{"role": "system", "content": systeme}, *_messages(journee)]
-    options = {"temperature": 0.5, **a.llm_limits(modele, a.messages_tokens(messages), SORTIE)}
+    sortie, schema = (SORTIE_DOSSIER, SCHEMA_TOUR_DOSSIER) if dossiers else (SORTIE, SCHEMA_TOUR)
+    options = {"temperature": 0.5, **a.llm_limits(modele, a.messages_tokens(messages), sortie)}
     brut = await asyncio.to_thread(
-        client.chat, model=modele, messages=messages, format=SCHEMA_TOUR, options=options, **a.think_kwargs(modele)
+        client.chat, model=modele, messages=messages, format=schema, options=options, **a.think_kwargs(modele)
     )
     a.log_llm_call("conversation de l'assistant", modele, options, brut)
     from app.services.project_summary import _decoder
