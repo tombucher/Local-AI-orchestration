@@ -36,6 +36,10 @@ MAX_TAILLE_LUE = 200 * 1024
 TEXTES = {".md", ".txt", ".markdown", ".csv", ".json", ".jsx", ".js", ".ts", ".py", ".html", ".css", ".yml", ".yaml"}
 DOCUMENTS = {".md", ".txt", ".markdown"}
 MAX_JOURNAL = 40
+# Un fichier que la tâche nomme est donné en entier. 40 000 coupait le script de
+# Tom (41 Ko, 1 162 lignes ; ~49 Ko numéroté) à la ligne 980 : la tâche en a conclu
+# « fichier tronqué, pas de point d'entrée » — faux (13/12)
+MAX_FICHIER_CITE = 120000
 VIDES = {
     "projet", "projets", "pour", "avec", "dans", "sans", "mon", "mes", "les", "des", "une", "sur", "est",
     "faire", "fait", "nouveau", "nouvelle", "petit", "petite", "grand", "comment", "quoi", "tous", "tout",
@@ -209,8 +213,19 @@ async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGE
     return "\n".join(lignes), lus
 
 
+def est_cite(chemin: str, texte: str) -> bool:
+    """La tâche nomme ce fichier (« Examiner le fichier microtypographie-fr.jsx actuel »)."""
+    texte = (texte or "").lower()
+    nom = chemin.rsplit("/", 1)[-1].lower()
+    return chemin.lower() in texte or (len(nom) >= 5 and "." in nom and nom in texte)
+
+
+def _numerote(texte: str) -> str:
+    return "\n".join(f"{i:>4} | {ligne}" for i, ligne in enumerate(texte.splitlines(), 1))
+
+
 async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_code: bool = True,
-                                  budget: int = 10000) -> Tuple[str, List[str]]:
+                                  budget: int = 10000, deja: Iterable[str] = ()) -> Tuple[str, List[str]]:
     """Les fichiers du projet pour une tâche qui s'exécute (« il faut que tout lise
     tout », 13/12) : documents des autres tâches, ce qu'il a déposé dans le dossier,
     et l'en-tête du code (sauf pour une tâche de code, qui a déjà tout le code par
@@ -230,13 +245,38 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
         ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
                    "\n".join(f.content.splitlines()[:LIGNES_DE_CODE]))
                   for f in produits.code if f.task_id not in exclues]
+    # Les fichiers que la tâche nomme : EN ENTIER, d'abord, même produits par une
+    # dépendance. 13/12 : « Analyser microtypographie-fr.jsx (erreur ligne 277) »
+    # répondait « le fichier source n'a pas été fourni » — il n'en voyait que le début.
+    deja = set(deja)
+    cites = [(f.path, f.content, f.kind == "code") for f in produits.all
+             if est_cite(f.path, objet) and f.path not in deja]
+    cites += [(n, t, not _est_document(n)) for n, t in deposes if est_cite(n.split(" (")[0], objet)]
+    noms_cites = {n.split(" (")[0] for n, _, _ in cites}
+    entiers, lus_cites = [], []
+    for nom, texte, code in cites:
+        # Numéroté pour qui l'analyse (« ligne 277 ») ; pas pour une tâche de code, qui le réécrit
+        corps = _numerote(texte) if code and avec_code else texte.strip()
+        if len(corps) > MAX_FICHIER_CITE:
+            total = len(texte.splitlines())
+            corps = (corps[:MAX_FICHIER_CITE].rstrip() + f"\n[… COUPÉ ICI POUR LA PLACE : le vrai fichier continue, "
+                     f"{total} lignes en tout. Ne conclus rien sur ce qui suit (fin, point d'entrée).]")
+            entete = f"=== {nom} (nommé par la tâche : version actuelle, début seulement) ==="
+        else:
+            entete = f"=== {nom} (nommé par la tâche : version actuelle, EN ENTIER) ==="
+        entiers.append(entete + "\n" + corps)
+        lus_cites.append(nom.split(" (")[0])
+    ordre = [(n, t) for n, t in ordre if n.split(" (")[0] not in noms_cites]
     lus, contenus = _remplir(ordre, budget)
+    contenus, lus = entiers + contenus, lus_cites + lus
     if not contenus:
         return "", []
     return ("## Les fichiers du projet\n"
             "Ce que les autres tâches ont produit et ce qu'il a déposé dans le dossier du projet. "
             "Ils font foi pour ce qui est déjà décidé (règles, noms, structure, choix techniques) : "
-            "reste cohérent avec eux.\n\n" + "\n\n".join(contenus)), lus
+            "reste cohérent avec eux. Un fichier que ta tâche nomme est donné en entier : c'est sa "
+            "version actuelle, travaille sur son contenu exact, ne dis jamais qu'il te manque.\n\n"
+            + "\n\n".join(contenus)), lus
 
 
 # ------------------------------------------------------------------- journal --

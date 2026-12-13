@@ -367,7 +367,9 @@ class UnifiedOrchestrator:
         # Textes rédigés en amont (contenus de page, note d'intention…) : le code
         # des dépendances arrive déjà par le plan de fichiers.
         upstream = await build_upstream_context(self.db, task, skip_code=True, max_chars=6000)
-        fichiers = await self._fichiers_du_projet(task, project, avec_code=False)
+        # Le fichier qu'elle corrige est déjà montré en entier par le workspace
+        fichiers = await self._fichiers_du_projet(task, project, avec_code=False,
+                                                  deja=[workspace.a_corriger] if workspace.a_corriger else [])
         reference = "\n\n".join(part for part in (upstream, documents.text, fichiers) if part)
 
         # Correction ciblée d'un seul fichier d'une page (« Ajuster » → style.css) :
@@ -996,10 +998,12 @@ RULES:
             return [" ".join(vocabulary[:3])]
         return [task.title]
 
-    async def _fichiers_du_projet(self, task: Task, project: Project, avec_code: bool = True) -> str:
+    async def _fichiers_du_projet(self, task: Task, project: Project, avec_code: bool = True,
+                                  deja: Optional[List[str]] = None) -> str:
         """La boîte Projets : les fichiers du projet, notés au journal (13/12)."""
         try:
-            texte, lus = await boite_projets.fichiers_pour_une_tache(self.db, task, project, avec_code=avec_code)
+            texte, lus = await boite_projets.fichiers_pour_une_tache(self.db, task, project, avec_code=avec_code,
+                                                                     deja=deja or [])
         except Exception as e:  # lire le dossier ne doit jamais faire échouer la tâche
             logger.warning(f"📦 Task {task.id}: fichiers du projet illisibles : {e}")
             return ""
@@ -1296,8 +1300,9 @@ RULES:
 
         original_prompt = task.llm_prompt or task.description or task.title
         upstream = await build_upstream_context(self.db, task)
+        fichiers = await self._fichiers_du_projet(task, project)
         task.llm_prompt = f"""{original_prompt}
-{chr(10) + upstream + chr(10) if upstream else ''}
+{chr(10) + upstream + chr(10) if upstream else ''}{chr(10) + fichiers + chr(10) if fichiers else ''}
 INSTRUCTIONS SUPPLÉMENTAIRES:
 Génère une checklist administrative détaillée avec:
 1. Résumé de la tâche (une phrase)

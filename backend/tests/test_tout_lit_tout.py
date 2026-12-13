@@ -142,3 +142,50 @@ async def test_depuis_la_discussion_seulement_ce_qu_elle_demande(db_session, tes
     # Le menu « Proposer des tâches (analyse IA) » garde le plan complet
     analyse = await ProjectAnalyzer(db_session, user_id=test_user.id).analyze_project(projet.id)
     assert vus[-1] is None and len(analyse.task_suggestions) == 10
+
+
+@pytest.mark.asyncio
+async def test_un_fichier_nomme_par_la_tache_est_donne_en_entier(db_session, test_user):
+    """13/12 : « Examiner le fichier microtypographie-fr.jsx (erreur ligne 277) »
+    répondait « le fichier source n'a pas été fourni » : il n'en voyait que le début."""
+    projet = await _projet(db_session, test_user.id)
+    lignes = [f"var regle{i} = {i};" for i in range(1, 301)]
+    lignes[276] = 'return str.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");  // la ligne 277'
+    script = _tache(projet, "Script principal", TaskType.CODE_GENERATION, "\n".join(lignes) + "\n",
+                    task_metadata={"artifact_path": "microtypographie-fr.jsx"})
+    analyse = _tache(projet, "Analyser le fichier source existant", TaskType.RESEARCH,
+                     description="Examiner le fichier microtypographie-fr.jsx actuel, erreur ligne 277.")
+    db_session.add_all([script, analyse])
+    await db_session.flush()
+    # Même produit par une dépendance : la tâche le nomme, il est donné en entier
+    await db_session.execute(insert(task_dependencies).values(task_id=analyse.id, depends_on_id=script.id))
+    await db_session.commit()
+
+    texte, lus = await boite.fichiers_pour_une_tache(db_session, analyse, projet)
+    assert "EN ENTIER" in texte and "microtypographie-fr.jsx" in lus
+    assert " 277 | return str.replace" in texte          # numéroté, pour retrouver « la ligne 277 »
+    assert " 300 | var regle300" in texte
+
+    # Une tâche de code qui le corrige l'a déjà en entier par le workspace : pas de doublon
+    texte, _ = await boite.fichiers_pour_une_tache(db_session, analyse, projet, avec_code=False,
+                                                   deja=["microtypographie-fr.jsx"])
+    assert "var regle300" not in texte
+
+
+@pytest.mark.asyncio
+async def test_un_long_script_n_est_pas_coupe(db_session, test_user, monkeypatch):
+    """13/12 : coupé à la ligne 980, le script « n'avait pas de point d'entrée »."""
+    projet = await _projet(db_session, test_user.id)
+    lignes = [f"var regle{i} = '{'x' * 20}';" for i in range(1, 1162)] + ["appliquerMicrotypographie();"]
+    db_session.add(_tache(projet, "Script principal", TaskType.CODE_GENERATION, "\n".join(lignes),
+                          task_metadata={"artifact_path": "microtypographie-fr.jsx"}))
+    analyse = _tache(projet, "Analyser microtypographie-fr.jsx", TaskType.RESEARCH)
+    db_session.add(analyse)
+    await db_session.commit()
+    texte, _ = await boite.fichiers_pour_une_tache(db_session, analyse, projet)
+    assert "1162 | appliquerMicrotypographie();" in texte and "COUPÉ" not in texte
+
+    # Trop long malgré tout : on le dit, pour qu'il ne conclue pas à un fichier tronqué
+    monkeypatch.setattr(boite, "MAX_FICHIER_CITE", 5000)
+    texte, _ = await boite.fichiers_pour_une_tache(db_session, analyse, projet)
+    assert "le vrai fichier continue, 1162 lignes en tout" in texte
