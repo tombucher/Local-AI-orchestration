@@ -41,6 +41,7 @@ from app.services.code_language import effective_path, file_slug
 from app.services.project_memory import build_project_memory, score_against_memory
 from app.services.task_progress import clear_progress, set_progress, task_finished, task_started
 from app.services.project_documents import build_document_context
+from app.services import boite_projets
 from app.services.project_state import ACTIVE_STATUSES
 from app.services.livrables import parser_requetes, prompt_requetes, prompt_synthese
 from app.services.task_chain import brief_without_checklist, build_upstream_context, checklist_items
@@ -366,7 +367,8 @@ class UnifiedOrchestrator:
         # Textes rédigés en amont (contenus de page, note d'intention…) : le code
         # des dépendances arrive déjà par le plan de fichiers.
         upstream = await build_upstream_context(self.db, task, skip_code=True, max_chars=6000)
-        reference = "\n\n".join(part for part in (upstream, documents.text) if part)
+        fichiers = await self._fichiers_du_projet(task, project, avec_code=False)
+        reference = "\n\n".join(part for part in (upstream, documents.text, fichiers) if part)
 
         # Correction ciblée d'un seul fichier d'une page (« Ajuster » → style.css) :
         # les deux autres restent tels quels, le modèle ne réécrit que celui-là
@@ -994,6 +996,16 @@ RULES:
             return [" ".join(vocabulary[:3])]
         return [task.title]
 
+    async def _fichiers_du_projet(self, task: Task, project: Project, avec_code: bool = True) -> str:
+        """La boîte Projets : les fichiers du projet, notés au journal (13/12)."""
+        try:
+            texte, lus = await boite_projets.fichiers_pour_une_tache(self.db, task, project, avec_code=avec_code)
+        except Exception as e:  # lire le dossier ne doit jamais faire échouer la tâche
+            logger.warning(f"📦 Task {task.id}: fichiers du projet illisibles : {e}")
+            return ""
+        boite_projets.noter(project, f"la tâche « {task.title[:60]} »", "a lu", lus)
+        return texte
+
     async def _handle_document_writing(self, task: Task) -> None:
         """Gère la rédaction de documents"""
         logger.info(f"📄 Generating document for task {task.id}")
@@ -1031,7 +1043,7 @@ RULES:
             project_description=project.description,
             brief=brief,
             plan=plan,
-            documents=documents.text,
+            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project)) if p),
             upstream=upstream,
             model=model,
             feedback="\n\n".join(p for p in (task.validation_notes, task.user_notes) if p and p.strip()) or None,
@@ -1223,7 +1235,8 @@ RULES:
         task.llm_prompt = prompt_synthese(
             project_name=project.name, project_description=project.description,
             brief=brief, requetes=requetes, sources=sources,
-            documents=documents.text, upstream=upstream,
+            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project)) if p),
+            upstream=upstream,
         )
         try:
             result = await self.llm_client.generate_text(task, model_override=model)

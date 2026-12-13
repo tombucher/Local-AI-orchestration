@@ -7,6 +7,7 @@ pendant la phase d'idéation, en utilisant la méthode socratique.
 from typing import List, Dict, Any, AsyncGenerator, Optional
 from datetime import datetime
 import json
+import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -23,6 +24,8 @@ from app.prompts.ideation_prompts import (
 from app.services.ollama_service import OllamaService
 from app.services.model_registry import resolve_model
 from app.services.web_search_service import WebSearchService
+
+logger = logging.getLogger(__name__)
 
 
 class IdeationService:
@@ -253,6 +256,30 @@ class IdeationService:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
+    async def _avec_le_dossier(self, project_id: int, messages: List[Dict[str, str]],
+                               history: List[IdeationMessage]) -> None:
+        """Projet déjà en cours : la discussion voit ses fichiers (13/12 : « il faut
+        que tout lise tout ») et sait qu'une demande précise = une tâche."""
+        from app.services import boite_projets
+        project = (await self.db.execute(select(Project).where(Project.id == project_id))).scalar_one_or_none()
+        if project is None or project.status == ProjectStatus.IDEATION:
+            return
+        question = " ".join(m.content for m in history[-2:] if m.role == MessageRole.USER)
+        try:
+            texte, lus = await boite_projets.lire_le_dossier(self.db, project, question=question)
+        except Exception as e:
+            logger.warning(f"📦 Dossier du projet {project_id} illisible : {e}")
+            return
+        boite_projets.noter(project, "la discussion", "a lu", lus)
+        messages[0]["content"] += f"""
+
+LE PROJET EST DÉJÀ EN COURS. Voici son dossier : ses vrais fichiers, que tu as sous les yeux.
+{texte}
+
+AVEC CE DOSSIER :
+- Réponds d'après ces fichiers (cite le fichier, la ligne si c'est du code). Ne dis JAMAIS que tu n'as pas accès à ses fichiers.
+- S'il demande un travail précis (corriger ou régénérer un fichier, écrire un document), propose-le en UNE tâche et dis-lui de cliquer « Proposer des tâches à partir de la discussion » : seule cette demande deviendra une tâche, pas un nouveau plan. N'écris pas GENERATE_TASKS et ne parle pas de « plan de tâches »."""
+
     def _format_messages_for_ollama(
         self,
         history: List[IdeationMessage]
@@ -369,6 +396,7 @@ class IdeationService:
 
         # Formater pour Ollama
         messages = self._format_messages_for_ollama(history)
+        await self._avec_le_dossier(project_id, messages, history)
 
         # Appeler Ollama avec les tools disponibles (seulement si le modèle les supporte)
         start_time = datetime.now()
@@ -465,6 +493,7 @@ class IdeationService:
 
         # Formater pour Ollama
         messages = self._format_messages_for_ollama(history)
+        await self._avec_le_dossier(project_id, messages, history)
 
         # Appeler Ollama en mode streaming
         # Note: Les tools sont activés seulement si le modèle les supporte

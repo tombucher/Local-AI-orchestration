@@ -31,7 +31,7 @@ export const ProjectDiscussion = ({ projectId, sansTaches, ouverteDemblee = fals
     setEnvoi(true);
     try {
       await ideationService.saveTranscript(projectId);
-      navigate(`/projects/${projectId}/analyze`);
+      navigate(`/projects/${projectId}/analyze?depuis=discussion`);
     } catch {
       // l'intercepteur de l'API affiche déjà l'erreur
     } finally {

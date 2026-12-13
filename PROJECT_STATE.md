@@ -8,6 +8,15 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 13 décembre 2026 (suite) — tout lit tout ; une correction = une tâche
+
+Retours de Tom : « il faut que tout lise tout » ; une correction de script demandée dans « Discuter avec l'IA » a donné 10 tâches + 2 veilles (projet 232, tâches 634-645).
+- Cause : « Proposer des tâches à partir de la discussion » envoie à l'analyse, dont la consigne est « génère un plan d'action complet » ; elle ne voyait que le NOMBRE de tâches existantes. Le chat, lui, annonçait « je vais générer le plan de tâches ».
+- `analyze_project(depuis_discussion=True)` (route `/analyze?depuis=discussion`, passé par ProjectDiscussion) : prompt `_build_prompt_suite` — tâches existantes par titre, fichiers produits par chemin, fin de la discussion, son dernier message ; « le plus souvent UNE tâche », « Corriger <chemin exact> » ; plafond `MAX_TACHES_SUITE = 3`, aucune veille. Essai réel sur une copie du projet 232 et de sa discussion : 1 tâche « Corriger microtypographie-fr.jsx » citant l'erreur de la ligne 277 (16 s). Le plan complet (menu « analyse IA ») liste aussi désormais les tâches existantes par titre.
+- `_CORRECTION` reconnaît « régénérer / réécrire » : la tâche repart du fichier existant, montré en entier.
+- Tout lit tout : `boite_projets.fichiers_pour_une_tache` (documents des autres tâches hors dépendances, fichiers déposés, en-tête du code sauf pour une tâche de code), branché dans les tâches code, document et recherche (`_fichiers_du_projet`, noté au journal) ; « Discuter avec l'IA » d'un projet en cours reçoit le dossier (`IdeationService._avec_le_dossier`) avec « une demande précise = une tâche, pas de GENERATE_TASKS ».
+- Les 9 tâches CREATED du lot (635-643) n'ont pas été touchées : à Tom de dire.
+
 ## 🗓 13 décembre 2026 — la boîte Projets : l'IA lit les fichiers de ses projets
 
 Retour de Tom : au café, « où sont les fichiers du projet de micro typographie, comment lancer le script ? » → « je n'ai pas accès à tes fichiers ». Le café ne recevait que le résumé des projets.

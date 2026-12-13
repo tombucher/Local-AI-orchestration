@@ -124,6 +124,39 @@ def _fichiers_sur_le_disque(dossier: Path) -> List[Path]:
     return trouves
 
 
+def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """Ce qu'il a déposé dans le dossier du projet : (liste lisible, [(nom, texte)])."""
+    dossier = dossier_du_projet(projet)
+    liste, textes = [], []
+    if dossier is None:
+        return liste, textes
+    for chemin in _fichiers_sur_le_disque(dossier):
+        rel = chemin.relative_to(dossier).as_posix()
+        liste.append(f"- {rel} ({_taille(chemin.stat().st_size)})")
+        if chemin.suffix.lower() in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
+            try:
+                textes.append((f"{rel} (sur son Mac)", chemin.read_text(encoding="utf-8", errors="replace")))
+            except OSError as e:
+                logger.warning(f"📦 {chemin} illisible : {e}")
+    return liste, textes
+
+
+def _est_document(nom: str) -> bool:
+    return Path(nom.split(" ")[0]).suffix.lower() in DOCUMENTS
+
+
+def _remplir(ordre: List[Tuple[str, str]], budget: int) -> Tuple[List[str], List[str]]:
+    lus, contenus, reste = [], [], budget
+    for nom, texte in ordre:
+        if reste < 400:
+            break
+        extrait = _coupe(texte, min(PAR_FICHIER, reste))
+        contenus.append(f"=== {nom} ===\n{extrait}")
+        lus.append(nom.split(" (")[0])
+        reste -= len(extrait)
+    return lus, contenus
+
+
 def _coupe(texte: str, limite: int) -> str:
     texte = texte.strip()
     return texte if len(texte) <= limite else texte[:limite].rstrip() + "\n[… la suite est coupée]"
@@ -157,41 +190,53 @@ async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGE
     else:
         lignes.append("L'outil n'a encore produit aucun fichier pour ce projet.")
 
-    a_lire: List[Tuple[str, str]] = []           # (nom affiché, texte)
-    dossier = dossier_du_projet(projet)
-    sur_le_disque = []
-    if dossier is not None:
-        for chemin in _fichiers_sur_le_disque(dossier):
-            rel = chemin.relative_to(dossier).as_posix()
-            sur_le_disque.append(f"- {rel} ({_taille(chemin.stat().st_size)})")
-            if chemin.suffix.lower() in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
-                try:
-                    a_lire.append((f"{rel} (sur son Mac)", chemin.read_text(encoding="utf-8", errors="replace")))
-                except OSError as e:
-                    logger.warning(f"📦 {chemin} illisible : {e}")
+    sur_le_disque, a_lire = _deposes(projet)
     if sur_le_disque:
         lignes.append("Dans le dossier du projet sur son Mac (hors Production) :")
         lignes += sur_le_disque
 
     # Les documents d'abord (c'est là qu'on explique), puis l'en-tête du code
     documents = [(f.path, f.content) for f in produits.documents]
-    documents += [(n, t) for n, t in a_lire if Path(n.split(" ")[0]).suffix.lower() in DOCUMENTS]
+    documents += [(n, t) for n, t in a_lire if _est_document(n)]
     ordre = sorted(documents, key=lambda nt: -_pertinence(question, *nt))   # stable : sinon l'ordre du projet
-    ordre += [(n, t) for n, t in a_lire if Path(n.split(" ")[0]).suffix.lower() not in DOCUMENTS]
+    ordre += [(n, t) for n, t in a_lire if not _est_document(n)]
     ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
                "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code]
-    lus, contenus, reste = [], [], budget
-    for nom, texte in ordre:
-        if reste < 400:
-            break
-        extrait = _coupe(texte, min(PAR_FICHIER, reste))
-        contenus.append(f"=== {nom} ===\n{extrait}")
-        lus.append(nom.split(" (")[0])
-        reste -= len(extrait)
+    lus, contenus = _remplir(ordre, budget)
     if contenus:
         lignes.append("\nCONTENU DES FICHIERS :")
         lignes += contenus
     return "\n".join(lignes), lus
+
+
+async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_code: bool = True,
+                                  budget: int = 10000) -> Tuple[str, List[str]]:
+    """Les fichiers du projet pour une tâche qui s'exécute (« il faut que tout lise
+    tout », 13/12) : documents des autres tâches, ce qu'il a déposé dans le dossier,
+    et l'en-tête du code (sauf pour une tâche de code, qui a déjà tout le code par
+    le plan de fichiers). Ni sa propre production ni celle de ses dépendances, déjà
+    transmises par ailleurs ; les plus proches de la tâche d'abord."""
+    from app.services.project_workspace import _dependency_ids
+    exclues = set(await _dependency_ids(db, task.id)) | {task.id}
+    produits = await collect_project_files(db, projet)
+    _, deposes = _deposes(projet)
+    objet = " ".join(filter(None, (task.title, task.description, task.llm_prompt)))
+    documents = [(f.path, f.content) for f in produits.documents
+                 if f.task_id not in exclues and (avec_code or f.kind != "veille")]
+    documents += [(n, t) for n, t in deposes if _est_document(n)]
+    ordre = sorted(documents, key=lambda nt: -_pertinence(objet, *nt))
+    ordre += [(n, t) for n, t in deposes if not _est_document(n)]
+    if avec_code:
+        ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
+                   "\n".join(f.content.splitlines()[:LIGNES_DE_CODE]))
+                  for f in produits.code if f.task_id not in exclues]
+    lus, contenus = _remplir(ordre, budget)
+    if not contenus:
+        return "", []
+    return ("## Les fichiers du projet\n"
+            "Ce que les autres tâches ont produit et ce qu'il a déposé dans le dossier du projet. "
+            "Ils font foi pour ce qui est déjà décidé (règles, noms, structure, choix techniques) : "
+            "reste cohérent avec eux.\n\n" + "\n\n".join(contenus)), lus
 
 
 # ------------------------------------------------------------------- journal --

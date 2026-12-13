@@ -82,6 +82,18 @@ class ProjectAnalysis(BaseModel):
 # SERVICE PRINCIPAL
 # ============================================================
 
+MAX_TACHES_SUITE = 3
+
+
+def _titres_existants(project_context: Dict) -> str:
+    taches = project_context.get("existing_tasks") or []
+    if not taches:
+        return ""
+    lignes = [f"- {'[fait] ' if t.get('status') == 'COMPLETED' else ''}{t['title']}"
+              for t in taches if t.get("status") != "CANCELLED"][:40]
+    return "Déjà dans le projet (ne les repropose pas) :\n" + "\n".join(lignes) + "\n"
+
+
 class ProjectAnalyzer:
     """Analyseur intelligent de projets avec modèle dynamique selon les préférences utilisateur."""
 
@@ -216,7 +228,7 @@ class ProjectAnalyzer:
 PROJET: {project_context['name']}
 DESCRIPTION: {project_context['description']}
 TÂCHES EXISTANTES: {project_context['task_count']}
-"""
+{_titres_existants(project_context)}"""
         if ideation_context:
             prompt += f"""
 CONTEXTE DE L'IDÉATION (conversation entre l'utilisateur et l'assistant):
@@ -277,6 +289,56 @@ RÈGLES:
 Retourne UNIQUEMENT le JSON."""
         return prompt
 
+    def _build_prompt_suite(self, project_context: Dict, transcript: list, fichiers: List[str]) -> str:
+        """Projet en cours, après une discussion : seulement ce qu'elle demande."""
+        demande = next((m.get("content", "") for m in reversed(transcript or [])
+                        if m.get("role") == "USER" and not (m.get("meta") or {}).get("auto_generated")), "")
+        fin = self._summarize_ideation_transcript(transcript or [], max_chars=4000)
+        liste = "\n".join(f"- {f}" for f in fichiers[:60]) or "(aucun)"
+        return f"""Le projet « {project_context['name']} » est DÉJÀ EN COURS. Il vient d'en discuter avec l'assistant et demande quelque chose de précis. Propose UNIQUEMENT la ou les tâches qui répondent à SA DEMANDE, rien d'autre : pas un plan du projet.
+
+DESCRIPTION: {project_context['description'][:1500]}
+
+{_titres_existants(project_context)}
+FICHIERS DÉJÀ PRODUITS:
+{liste}
+
+FIN DE LA DISCUSSION:
+{fin}
+
+SA DEMANDE (son dernier message):
+{demande[:2000]}
+
+RÈGLES:
+- Le plus souvent UNE seule tâche ; jamais plus de {MAX_TACHES_SUITE}.
+- Corriger, régénérer ou compléter un fichier existant = UNE tâche code_generation dont le titre commence par « Corriger » suivi du chemin EXACT du fichier tel qu'il apparaît dans FICHIERS DÉJÀ PRODUITS. Son llm_prompt dit ce qu'il faut corriger (avec l'erreur exacte citée dans la discussion, sa ligne si elle est donnée) et de repartir du fichier existant en gardant ce qui marche.
+- Ne repropose jamais une tâche déjà dans le projet. Pas de tâche de test, de documentation, de recherche ou de veille, sauf s'il la demande explicitement.
+- TYPES VALIDES: research | code_generation | document_writing | administrative | funding_search
+- PRIORITÉ: P1.
+
+SCHÉMA JSON ATTENDU:
+{{
+  "summary": "Ce qu'il demande, en une phrase",
+  "tasks": [
+    {{
+      "title": "Corriger chemin/du/fichier.ext",
+      "description": "Ce qui doit être fait et pourquoi",
+      "task_type": "code_generation",
+      "priority": "P1",
+      "estimated_duration": 1,
+      "subtasks": ["Action concrète 1", "Action concrète 2"],
+      "llm_prompt": "Ce qu'il faut corriger, précisément",
+      "keywords": [],
+      "dependency_titles": []
+    }}
+  ],
+  "veille": [],
+  "blockers": [],
+  "next_actions": []
+}}
+
+Retourne UNIQUEMENT le JSON."""
+
     def _build_prompt_mistral(self, project_context: Dict, ideation_context: Optional[str] = None) -> str:
         """Prompt détaillé pour mistral:7b et modèles moins capables."""
         prompt = f"""Tu es un chef de projet expert. Analyse ce projet EN PROFONDEUR et propose un plan d'action complet.
@@ -284,7 +346,7 @@ Retourne UNIQUEMENT le JSON."""
 PROJET: {project_context['name']}
 DESCRIPTION: {project_context['description']}
 TÂCHES EXISTANTES: {project_context['task_count']}
-"""
+{_titres_existants(project_context)}"""
         if ideation_context:
             prompt += f"""
 CONTEXTE DE L'IDÉATION (résumé de la conversation entre l'utilisateur et l'assistant IA):
@@ -427,7 +489,7 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
         except Exception as e:
             logger.warning(f"Failed to load user model preference: {e}, using default '{self.model}'")
 
-    async def analyze_project(self, project_id: int) -> ProjectAnalysis:
+    async def analyze_project(self, project_id: int, depuis_discussion: bool = False) -> ProjectAnalysis:
         """
         Analyse un projet et retourne des suggestions intelligentes.
 
@@ -476,7 +538,18 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
             ideation_context = self._summarize_ideation_transcript(project.ideation_transcript)
 
         # 5. Générer l'analyse avec le LLM
-        analysis_json = await self._generate_analysis(project_context, ideation_context=ideation_context)
+        if depuis_discussion and existing_tasks and project.ideation_transcript:
+            # « Proposer des tâches à partir de la discussion » sur un projet en cours :
+            # seulement ce qu'elle demande. Une correction de script avait donné
+            # 10 tâches et 2 veilles (13/12) : le plan complet était régénéré.
+            from app.services.project_export import collect_project_files
+            fichiers = [f.path for f in (await collect_project_files(self.db, project)).all]
+            analysis_json = await self._generate_analysis(
+                project_context, prompt=self._build_prompt_suite(project_context, project.ideation_transcript, fichiers))
+            analysis_json["tasks"] = (analysis_json.get("tasks") or [])[:MAX_TACHES_SUITE]
+            analysis_json["veille"] = []
+        else:
+            analysis_json = await self._generate_analysis(project_context, ideation_context=ideation_context)
 
         # 6. Détecter les blocages sur les tâches existantes
         blockers = await self._detect_blockers(existing_tasks)
@@ -501,14 +574,16 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
 
         return analysis
 
-    async def _generate_analysis(self, project_context: Dict, ideation_context: Optional[str] = None) -> Dict:
-        """Génère l'analyse via le modèle LLM configuré dans les préférences utilisateur."""
+    async def _generate_analysis(self, project_context: Dict, ideation_context: Optional[str] = None,
+                                 prompt: Optional[str] = None) -> Dict:
+        """Génère l'analyse via le modèle LLM configuré dans les préférences utilisateur.
+        `prompt` : un prompt déjà construit (la suite d'une discussion), sinon le plan complet."""
 
         # Charger le modèle préféré (task_generation pour la génération de tâches)
         await self._load_user_model_preference(usage="task_generation")
 
         system_prompt = self._build_system_prompt()
-        user_prompt = self._build_user_prompt(project_context, ideation_context)
+        user_prompt = prompt or self._build_user_prompt(project_context, ideation_context)
         options = self._get_llm_options()
 
         logger.info(f"🤖 _generate_analysis: model={self.model}, qwen3={self._is_qwen3_model()}, "

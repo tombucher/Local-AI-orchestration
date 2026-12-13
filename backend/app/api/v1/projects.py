@@ -477,6 +477,7 @@ async def get_project_stats(
 @router.post("/{project_id}/analyze", response_model=ProjectAnalysisResponse)
 async def analyze_project(
     project_id: int,
+    depuis: Optional[str] = Query(None, description="« discussion » : seulement ce que la discussion demande"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -513,7 +514,7 @@ async def analyze_project(
     # Analyser le projet
     analyzer = ProjectAnalyzer(db, user_id=current_user.id)
     try:
-        analysis = await analyzer.analyze_project(project_id)
+        analysis = await analyzer.analyze_project(project_id, depuis_discussion=(depuis == "discussion"))
     except AnalysisError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

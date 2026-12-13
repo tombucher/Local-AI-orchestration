@@ -166,7 +166,9 @@ _INDICES_WEB = re.compile(
 # « Correction bug », « Corriger l'erreur JS », « Réparer l'export »… : une tâche
 # qui répare un fichier existant au lieu d'en créer un
 _CORRECTION = re.compile(
-    r'\b(correction|corrige[rz]?\b|bugs?\b|bogue|d[ée]bog|debug|r[ée]par|fix\b|erreurs?\s+(js|javascript|css|html))',
+    r'\b(correction|corrige[rz]?\b|bugs?\b|bogue|d[ée]bog|debug|r[ée]par|fix\b|erreurs?\s+(js|javascript|css|html)'
+    # « Régénérer microtypographie-fr.jsx » repart du fichier existant (13/12)
+    r'|r[ée]g[ée]n[ée]r|r[ée][ée]cri)',
     re.IGNORECASE)
 _SUFFIXE_DOUBLON = re.compile(r'^(?P<racine>.+)-\d+(?P<ext>\.[\w]+)$')
 

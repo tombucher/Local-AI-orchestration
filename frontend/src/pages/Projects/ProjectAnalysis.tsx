@@ -3,7 +3,7 @@
  */
 
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Navbar } from '../../components/Layout/Navbar';
 import { Sidebar } from '../../components/Layout/Sidebar';
 import { TaskTypeBadge } from '../../components/tasks/TaskTypeBadge';
@@ -16,6 +16,9 @@ import Loader from '../../components/ui/Loader';
 
 export const ProjectAnalysisPage = () => {
   const { id } = useParams<{ id: string }>();
+  // Depuis la discussion : seulement ce qu'elle demande (une correction = une tâche, 13/12)
+  const [params] = useSearchParams();
+  const depuisDiscussion = params.get('depuis') === 'discussion';
   const navigate = useNavigate();
   const projectId = parseInt(id || '0');
 
@@ -34,7 +37,9 @@ export const ProjectAnalysisPage = () => {
   const loadAnalysis = async () => {
     setLoading(true);
     try {
-      const response = await api.post(`/projects/${projectId}/analyze`, {});
+      const response = await api.post(`/projects/${projectId}/analyze`, {}, {
+        params: depuisDiscussion ? { depuis: 'discussion' } : undefined,
+      });
       setAnalysis(response.data);
 
       // Pré-sélectionner les tâches P1 et P2
@@ -234,7 +239,7 @@ export const ProjectAnalysisPage = () => {
                 ← Retour au projet
               </button>
               <h1 className="text-3xl font-bold text-ink">
-                Analyse Intelligente du Projet
+                {depuisDiscussion ? 'Ce que la discussion demande' : 'Analyse Intelligente du Projet'}
               </h1>
               <p className="text-ink-soft mt-2">{analysis.summary}</p>
             </div>
