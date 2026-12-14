@@ -114,6 +114,18 @@ async def emplacement(db: AsyncSession, projet: Project) -> str:
             f"dans ce même onglet, les écrit sur son Mac{ou}.")
 
 
+async def ou_trouver(db: AsyncSession, projet: Project, task_id: int) -> Optional[str]:
+    """Où il retrouve ce qu'une tâche a produit, en mots pour lui (14/12 : la convocation
+    préparée par le café était introuvable — rangée dans le projet « Le café »)."""
+    fichiers = [f for f in (await collect_project_files(db, projet)).all if f.task_id == task_id]
+    if not fichiers:
+        return None
+    dossier = dossier_du_projet(projet)
+    if dossier is not None:
+        return pf.display_path(f"{pf.relative(dossier)}/{pf.SORTIES}/{fichiers[0].path}")
+    return f"projet « {projet.name} », onglet Production"
+
+
 def _fichiers_sur_le_disque(dossier: Path) -> List[Path]:
     """Ce qu'il a lui-même mis dans le dossier du projet (Production/ vient de l'outil)."""
     trouves = []

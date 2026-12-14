@@ -30,6 +30,8 @@ export interface PropositionAssistant {
   source: 'modele' | 'regle';
   reponse: ReponseAssistant | 'sans_suite' | null;
   tache_preparee_id: number | null;
+  /** Où est rangé ce que l'IA a préparé (chemin sur le Mac ou onglet Production) */
+  ou_trouver?: string | null;
   bilan: Bilan | null;
 }
 

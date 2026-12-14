@@ -482,10 +482,35 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
         report.exported.append(f"{project.name} — {rel}")
         ecrits.append(f"{SORTIES}/{rel}")
         change = True
+    # Ce que l'outil avait écrit et qui n'a plus lieu d'être (14/12 : le numéro devant
+    # un document change quand une tâche s'ajoute — « 03-convocation… » devenait
+    # « 04-convocation… » et les deux restaient). Intact depuis notre écriture : rangé
+    # dans archives/. Retouché sur le Mac : on n'y touche pas.
+    actuels = {safe_path(f.path) for f in fichiers}
+    for rel in [k for k in manifeste if "#" not in k and k not in actuels]:
+        perime = (sortie / rel).resolve()
+        if sortie.resolve() not in perime.parents:
+            continue
+        if not perime.exists():
+            manifeste.pop(rel)
+            change = True
+            continue
+        texte = perime.read_text(encoding="utf-8", errors="replace")
+        if _empreinte(texte) != manifeste[rel]:
+            continue
+        garde = archiver(sortie, rel, texte)
+        perime.unlink()
+        manifeste.pop(rel)
+        report.archived.append(f"{project.name} — {rel}")
+        archives.append(f"{SORTIES}/{garde.relative_to(sortie).as_posix()}")
+        change = True
+    if archives and not ecrits:
+        from app.services.boite_projets import noter
+        noter(project, "l'outil", "a rangé dans archives des fichiers remplacés", archives)
     if ecrits:
         from app.services.boite_projets import noter  # import circulaire sinon
         if archives:
-            noter(project, "l'outil", "a rangé ta version précédente dans archives", archives)
+            noter(project, "l'outil", "a rangé dans archives", archives)
         noter(project, "l'outil", "a écrit sur ton Mac", ecrits)
     if change:
         _ecrire_atomique(chemin_manifeste, json.dumps(manifeste, ensure_ascii=False, indent=1))

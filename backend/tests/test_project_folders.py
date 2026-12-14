@@ -468,3 +468,29 @@ async def test_creation_par_dialogue_dans_un_espace(client, auth_headers, db_ses
     r = await client.post("/api/v1/projects/start-chat", json={"space": "Mairie"}, headers=auth_headers)
     projet = (await db_session.execute(select(Project))).scalars().first()
     assert projet is not None and projet.space == "Mairie", r.text
+
+
+@pytest.mark.asyncio
+async def test_un_document_renumerote_ne_laisse_pas_de_doublon(db_session, moi, mac):
+    """14/12 : « 03-convocation… », « 04-convocation… », « 05-convocation… » : le
+    numéro change quand une tâche s'ajoute, et l'ancien fichier restait."""
+    _ecrire(mac, "Tickets", "tickets.md", FICHE)
+    await pf.sync_user(db_session, moi)
+    projet_id = (await db_session.execute(select(Project.id))).scalar_one()
+    note = (await _taches(db_session, projet_id))["Note d'intention"]
+    note.status, note.generated_code = TaskStatus.COMPLETED, "La note."
+    await db_session.commit()
+    await pf.sync_user(db_session, moi)
+    documents = mac / "Projets" / "Tickets" / "Production" / "documents"
+    avant = sorted(p.name for p in documents.iterdir())
+
+    # Une tâche plus ancienne produit un texte : la note change de numéro
+    veille = (await _taches(db_session, projet_id))["Veille visuelle"]
+    veille.status, veille.generated_code = TaskStatus.COMPLETED, "Trois références."
+    await db_session.commit()
+    rapport = await pf.sync_user(db_session, moi)
+    apres = sorted(p.name for p in documents.iterdir())
+    assert len(apres) == 1 and avant[0] not in apres          # plus de doublon
+    assert rapport.archived                                    # l'ancien est rangé, pas perdu
+    archives = list((mac / "Projets" / "Tickets" / "Production" / pf.ARCHIVES / "documents").iterdir())
+    assert len(archives) == 1 and "La note." in archives[0].read_text(encoding="utf-8")

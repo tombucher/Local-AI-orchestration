@@ -11,6 +11,7 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.assistant import JourneeAssistant, PropositionAssistant
 from app.models.project import Project
+from app.services import boite_projets
 from app.models.task import Task
 from app.models.user import User
 from app.services import assistant
@@ -50,6 +51,7 @@ class Proposition(BaseModel):
     reponse: Optional[str]
     tache_preparee_id: Optional[int]
     bilan: Optional[str]
+    ou_trouver: Optional[str] = None   # où est rangé ce que l'IA a préparé
 
 
 class Reprise(BaseModel):
@@ -158,6 +160,8 @@ async def _proposition(db: AsyncSession, p: Optional[PropositionAssistant], fact
         raison=p.raison, geste=p.geste, duree=p.duree, duree_corrigee_min=assistant.duree_corrigee(p.duree, facteur),
         qui=p.qui, tache_id=p.tache_id, ia_peut_preparer=p.ia_peut_preparer, source=p.source,
         reponse=p.reponse, tache_preparee_id=p.tache_preparee_id, bilan=p.bilan,
+        ou_trouver=await boite_projets.ou_trouver(db, projet, p.tache_preparee_id)
+        if projet is not None and p.tache_preparee_id else None,
     )
 
 

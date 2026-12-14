@@ -177,7 +177,16 @@ const CarteAction = ({ p, occupe, onRepondre, onLancee }: {
         {p.projet && <> · <Link to={`/projects/${p.project_id}`} className="hover:text-accent">{p.projet}</Link></>}
       </p>
       {p.tache_preparee_id ? (
-        <Link to={`/tasks/${p.tache_preparee_id}`} className="mt-3 inline-block text-sm text-accent hover:underline">Voir ce que l'IA prépare</Link>
+        <div className="mt-3">
+          <Link to={`/tasks/${p.tache_preparee_id}`} className="inline-block text-sm text-accent hover:underline">
+            {p.ou_trouver ? "Voir ce que l'IA a préparé" : "Voir ce que l'IA prépare"}
+          </Link>
+          {p.ou_trouver && (
+            <p className="mt-1 text-xs text-ink-soft break-all">
+              Où le retrouver : <code>{p.ou_trouver}</code>
+            </p>
+          )}
+        </div>
       ) : p.reponse ? (
         <p className="mt-2 text-xs text-ink-faint">Réponse : {LIBELLES_REPONSE[p.reponse] ?? p.reponse}</p>
       ) : (
