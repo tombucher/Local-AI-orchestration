@@ -323,6 +323,8 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   const [etat, setEtat] = useState<Aujourdhui | null>(null);
   const [texte, setTexte] = useState('');
   const [attente, setAttente] = useState(false);
+  // Revenir à un de mes messages pour le modifier et le renvoyer (14/12)
+  const [enEdition, setEnEdition] = useState<{ index: number; texte: string } | null>(null);
   const bas = useRef<HTMLDivElement>(null);
 
   const charger = useCallback(async () => {
@@ -348,6 +350,41 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
     }
   };
 
+  // Efface le message `index` et tout ce qui suit ; renvoie faux si le serveur a refusé
+  const revenir = async (index: number): Promise<boolean> => {
+    if (!etat) return false;
+    try {
+      setEtat(await assistantApi.revenir(index, etat.fil[index].at));
+      return true;
+    } catch {
+      charger(); // le fil a sans doute bougé : on le relit (l'intercepteur affiche l'erreur)
+      return false;
+    }
+  };
+
+  const renvoyer = async () => {
+    if (!enEdition?.texte.trim() || attente) return;
+    const { index, texte: nouveau } = enEdition;
+    setAttente(true);
+    const ok = await revenir(index);
+    setAttente(false);
+    if (ok) {
+      setEnEdition(null);
+      parler({ texte: nouveau.trim() });
+    }
+  };
+
+  const effacer = async (index: number) => {
+    if (!etat) return;
+    const suivants = etat.fil.length - index - 1;
+    const question = suivants > 0
+      ? `Effacer ce message et ${suivants > 1 ? `les ${suivants} qui suivent` : 'celui qui suit'} ? La conversation reprendra à cet endroit (les propositions qui en sont nées disparaissent).`
+      : 'Effacer ce message ?';
+    if (!window.confirm(question)) return;
+    const ancien = etat.fil[index].texte;
+    if (await revenir(index)) setTexte(ancien); // à retravailler avant de le renvoyer
+  };
+
   if (!etat) return null;
   const envoyer = () => texte.trim() && !attente && parler({ texte: texte.trim() });
   return (
@@ -366,13 +403,50 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
 
       <div className="space-y-4">
         {etat.fil.length === 0 && <Bulle m={{ role: 'assistant', texte: etat.ouverture }} />}
-        {etat.fil.map((m, i) => (
-          <Bulle key={`${i}-${m.at ?? ''}`} m={m}>
-            {m.proposition && <CarteProposition p={m.proposition} occupe={attente} onRepondre={parler} />}
-            {m.action && <CarteAction p={m.action} occupe={attente} onRepondre={parler} onLancee={charger} />}
-            {m.refaire && <CarteReprise r={m.refaire} onLancee={charger} />}
-          </Bulle>
-        ))}
+        {etat.fil.map((m, i) =>
+          enEdition?.index === i ? (
+            <div key={`${i}-${m.at ?? ''}`} className="flex justify-end">
+              <div className="w-full max-w-[85%]">
+                <textarea
+                  autoFocus
+                  value={enEdition.texte}
+                  onChange={(e) => setEnEdition({ index: i, texte: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); renvoyer(); }
+                    if (e.key === 'Escape') setEnEdition(null);
+                  }}
+                  rows={Math.min(10, Math.max(2, enEdition.texte.split('\n').length + 1))}
+                  className={champ}
+                />
+                <div className="mt-1 flex items-center justify-end gap-3 text-xs">
+                  {i < etat.fil.length - 1 && (
+                    <span className="mr-auto text-ink-faint">La suite de la conversation sera effacée.</span>
+                  )}
+                  <button onClick={() => setEnEdition(null)} className="text-ink-soft hover:text-ink">Annuler</button>
+                  <button onClick={renvoyer} disabled={attente || !enEdition.texte.trim()} className={boutonPlein}>
+                    Renvoyer
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div key={`${i}-${m.at ?? ''}`}>
+              <Bulle m={m}>
+                {m.proposition && <CarteProposition p={m.proposition} occupe={attente} onRepondre={parler} />}
+                {m.action && <CarteAction p={m.action} occupe={attente} onRepondre={parler} onLancee={charger} />}
+                {m.refaire && <CarteReprise r={m.refaire} onLancee={charger} />}
+              </Bulle>
+              {m.role === 'tom' && !attente && (
+                <div className="mt-1 flex justify-end gap-3 text-xs text-ink-faint">
+                  <button onClick={() => setEnEdition({ index: i, texte: m.texte })} className="hover:text-ink">
+                    Modifier
+                  </button>
+                  <button onClick={() => effacer(i)} className="hover:text-accent">Effacer</button>
+                </div>
+              )}
+            </div>
+          ),
+        )}
         {!attente && etat.calendrier.a_inscrire.length > 0 && (
           <AInscrire creneaux={etat.calendrier.a_inscrire} onChange={setEtat} />
         )}

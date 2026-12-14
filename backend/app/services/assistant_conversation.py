@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.assistant import JourneeAssistant, PropositionAssistant
 from app.models.project import Project
+from app.models.task import Task
 from app.services import assistant as a
 from app.services import boite_projets as boite
 from app.services import calendrier
@@ -649,6 +650,46 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     await _ajouter(journee, "assistant", message, proposition_id=proposition_id_cree, action_id=action_id,
                    refaire_id=reprise.id if reprise is not None else None,
                    refaire_titre=reprise.title.replace("Préparé par l'assistant : ", "")[:120] if reprise is not None else None)
+    await db.flush()
+    return journee
+
+
+async def revenir(db: AsyncSession, user_id: int, index: int, at: Optional[str] = None) -> JourneeAssistant:
+    """Revenir à un message de Tom (14/12, « modifier mon dernier message et le
+    renvoyer ») : il est effacé avec tout ce qui le suit, et ce que ces tours
+    avaient décidé est défait — propositions et actions nées des réponses effacées
+    (sauf un travail déjà lancé ou déjà fait), réponses données depuis (la
+    question redevient ouverte), mots ajoutés sous une tâche à reprendre."""
+    journee = await a.journee_du_jour(db, user_id)
+    fil = list(journee.fil or []) if journee else []
+    if not (0 <= index < len(fil)) or fil[index].get("role") != "tom" or (at and fil[index].get("at") != at):
+        raise LookupError("Ce message n'est plus dans la conversation : recharge la page.")
+    garde, coupe = fil[:index], fil[index:]
+    depuis = datetime.fromisoformat(fil[index]["at"]) if fil[index].get("at") else None
+
+    def intact(p: PropositionAssistant) -> bool:   # ni travail lancé ni bilan : on peut défaire
+        return p.tache_preparee_id is None and p.bilan is None
+
+    nees = {m[k] for m in coupe for k in ("proposition_id", "action_id") if m.get(k)}
+    for p in (await db.execute(select(PropositionAssistant).where(
+            PropositionAssistant.journee_id == journee.id))).scalars().all():
+        if p.id in nees:
+            if intact(p):
+                await db.delete(p)
+        elif depuis and p.answered_at and p.answered_at >= depuis and intact(p):
+            p.reponse = p.reponse_texte = p.answered_at = None
+    dits = [m["texte"].strip() for m in coupe if m.get("role") == "tom" and m.get("texte")]
+    for m in coupe:
+        if m.get("refaire_id"):
+            tache = await db.get(Task, m["refaire_id"])
+            if tache is not None and tache.user_notes:
+                notes = tache.user_notes
+                for d in dits:
+                    notes = notes.replace(f"\n\n(dit à l'assistant) {d}", "").replace(f"(dit à l'assistant) {d}", "")
+                tache.user_notes = notes.strip() or None
+    journee.fil = garde
+    if not any(m.get("role") == "tom" for m in garde):
+        journee.texte = None
     await db.flush()
     return journee
 

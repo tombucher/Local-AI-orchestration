@@ -321,6 +321,23 @@ async def parler(entree: EntreeParler, current_user: User = Depends(get_current_
     return await _aujourdhui(db, current_user.id)
 
 
+class EntreeRevenir(BaseModel):
+    index: int = Field(ge=0)
+    at: Optional[str] = None   # l'heure du message : garde-fou si le fil a bougé entre-temps
+
+
+@router.post("/revenir", response_model=Aujourdhui)
+async def revenir(entree: EntreeRevenir, current_user: User = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)):
+    """Efface un de ses messages et tout ce qui suit : la conversation reprend là."""
+    try:
+        await conversation.revenir(db, current_user.id, entree.index, entree.at)
+    except LookupError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+    await db.commit()
+    return await _aujourdhui(db, current_user.id)
+
+
 @router.post("/calendrier/inscrire", response_model=Aujourdhui)
 async def inscrire(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """« Inscrire » : ce qu'il a raconté va dans le calendrier « Atelier » du Mac."""

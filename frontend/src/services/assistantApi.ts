@@ -21,6 +21,10 @@ export const assistantApi = {
   parler: async (corps: { texte?: string; reponse?: ReponseAssistant | 'sans_suite'; proposition_id?: number }): Promise<Aujourdhui> =>
     (await api.post<Aujourdhui>('/assistant/parler', corps)).data,
 
+  /** Revenir à un de mes messages : il est effacé avec tout ce qui suit */
+  revenir: async (index: number, at: string | null): Promise<Aujourdhui> =>
+    (await api.post<Aujourdhui>('/assistant/revenir', { index, at })).data,
+
   /** Ce que j'ai raconté va dans le calendrier « Atelier » du Mac */
   inscrire: async (): Promise<Aujourdhui> => (await api.post<Aujourdhui>('/assistant/calendrier/inscrire')).data,
   ignorerCalendrier: async (): Promise<Aujourdhui> => (await api.post<Aujourdhui>('/assistant/calendrier/ignorer')).data,
