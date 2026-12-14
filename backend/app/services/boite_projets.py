@@ -199,18 +199,69 @@ async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGE
         lignes.append("Dans le dossier du projet sur son Mac (hors Production) :")
         lignes += sur_le_disque
 
+    # Le code dont il parle (« Ligne : 1066 … microtypographie-fr.jsx ») : les
+    # lignes citées, numérotées. 14/12 : le café ne voyait que les 60 premières
+    # et lui demandait « montre-moi les lignes 1060 à 1070 ».
+    code = [(f.path, f.content) for f in produits.code]
+    code += [(n, t) for n, t in a_lire if not _est_document(n)]
+    cites = [(n, t) for n, t in code if est_cite(n.split(" (")[0], question)]
+    if not cites and len(code) == 1 and _LIGNE_CITEE.search(question or ""):
+        cites = code  # « ligne 285 du script » : il n'y en a qu'un
+    lus_cites, noms_cites = [], {n for n, _ in cites}
+    for nom, texte in cites:
+        extrait, total = extrait_cite(texte, question)
+        lignes.append(f"\n=== {nom.split(' (')[0]} — les lignes dont il parle, numérotées comme dans le fichier "
+                      f"({total} lignes en tout ; sa copie peut différer s'il l'a retouchée) ===\n{extrait}")
+        lus_cites.append(nom.split(" (")[0])
+        budget -= len(extrait)
+
     # Les documents d'abord (c'est là qu'on explique), puis l'en-tête du code
     documents = [(f.path, f.content) for f in produits.documents]
     documents += [(n, t) for n, t in a_lire if _est_document(n)]
     ordre = sorted(documents, key=lambda nt: -_pertinence(question, *nt))   # stable : sinon l'ordre du projet
-    ordre += [(n, t) for n, t in a_lire if not _est_document(n)]
+    ordre += [(n, t) for n, t in a_lire if not _est_document(n) and (n, t) not in cites]
     ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
-               "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code]
-    lus, contenus = _remplir(ordre, budget)
+               "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code
+              if f.path not in noms_cites]
+    lus, contenus = _remplir(ordre, max(budget, 4000))
     if contenus:
         lignes.append("\nCONTENU DES FICHIERS :")
         lignes += contenus
-    return "\n".join(lignes), lus
+    return "\n".join(lignes), lus_cites + lus
+
+
+# « Ligne : 1066 », « ligne 285 », « lignes 249 à 306 », « l.652 »
+_LIGNE_CITEE = re.compile(r"\b(?:lignes?|l\.)\s*(?:n°\s*)?:?\s*(\d{1,5})(?:\s*(?:à|a|-|–|et)\s*(\d{1,5}))?",
+                          re.IGNORECASE)
+AUTOUR = 40                # lignes montrées de part et d'autre d'une ligne citée
+MAX_EXTRAIT_CITE = 16000
+
+
+def extrait_cite(texte: str, question: str) -> Tuple[str, int]:
+    """Les lignes citées (± AUTOUR) et la fin du fichier (le point d'entrée), numérotées.
+
+    Sans numéro de ligne : le début et la fin. Renvoie (extrait, nombre de lignes du fichier)."""
+    lignes = texte.splitlines()
+    total = len(lignes)
+    plages = []
+    for m in _LIGNE_CITEE.finditer(question or ""):
+        a, b = sorted((int(m.group(1)), int(m.group(2) or m.group(1))))
+        if 1 <= a <= total:
+            plages.append((max(1, a - AUTOUR), min(total, b + AUTOUR)))
+    if not plages:
+        plages.append((1, min(total, 2 * AUTOUR)))
+    plages.append((max(1, total - 15), total))
+    fusion: List[Tuple[int, int]] = []
+    for a, b in sorted(plages):
+        if fusion and a <= fusion[-1][1] + 1:
+            fusion[-1] = (fusion[-1][0], max(b, fusion[-1][1]))
+        else:
+            fusion.append((a, b))
+    morceaux = ["\n".join(f"{i:>4} | {lignes[i - 1]}" for i in range(a, b + 1)) for a, b in fusion]
+    extrait = "\n     … (lignes non montrées)\n".join(morceaux)
+    if len(extrait) > MAX_EXTRAIT_CITE:
+        extrait = extrait[:MAX_EXTRAIT_CITE].rstrip() + "\n     … (coupé pour la place)"
+    return extrait, total
 
 
 def est_cite(chemin: str, texte: str) -> bool:

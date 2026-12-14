@@ -278,6 +278,7 @@ LE PROJET EST DÉJÀ EN COURS. Voici son dossier : ses vrais fichiers, que tu as
 
 AVEC CE DOSSIER :
 - Réponds d'après ces fichiers (cite le fichier, la ligne si c'est du code). Ne dis JAMAIS que tu n'as pas accès à ses fichiers.
+- Une erreur dans son code (« Ligne : 1066 ») : les lignes citées sont ci-dessus, numérotées ; ne les lui redemande pas. Donne la ligne exacte à changer et par quoi, en regardant dans quelle fonction elle se trouve (un appel qui relancerait la fonction où il est écrit tournerait sans fin).
 - S'il demande un travail précis (corriger ou régénérer un fichier, écrire un document), propose-le en UNE tâche et dis-lui de cliquer « Proposer des tâches à partir de la discussion » : seule cette demande deviendra une tâche, pas un nouveau plan. N'écris pas GENERATE_TASKS et ne parle pas de « plan de tâches »."""
 
     def _format_messages_for_ollama(

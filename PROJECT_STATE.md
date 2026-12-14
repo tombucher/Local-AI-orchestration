@@ -8,6 +8,13 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 14 décembre 2026 — scripts InDesign : les pièges d'ExtendScript ; le café voit les lignes citées
+
+Tom a annulé 636-643 (gardé 635, qui régénère tout le script). 635 a tourné : InDesign a d'abord dit « Syntax error » ligne 285 (la même « / » non échappée que la 634 avait trouvée, recopiée par le modèle), puis, une fois corrigée à la main, « app.doBatch is not a function » ligne 1066 ; et `unitesSurface.indexOf(…)` (Array.indexOf, absent d'ExtendScript) aurait suivi.
+- `services/code_extendscript.py` : pour un `.jsx` qui n'est pas du React, corrige sans modèle après génération (`corriger_extendscript`) : « / » échappée dans les classes d'expressions régulières (petit lecteur de JS : chaînes, commentaires, divisions ne sont pas touchés) ; `app.doBatch(…)` retiré, et pour InDesign le dernier appel `f();` devient `app.doScript(f, …, UndoModes.ENTIRE_SCRIPT, …)` ; compléments ES3 ajoutés après l'en-tête pour ce que le code utilise (Array.indexOf/forEach/map/filter…, trim, toISOString, Object.keys). Ce qui a été corrigé : `task_metadata.corrections_auto` + log 🩹. Le modèle reçoit aussi `NOTE_EXTENDSCRIPT` quand la tâche/le projet parle d'InDesign/Adobe. Sur la sortie de la 635 : les 3 erreurs corrigées, syntaxe valide (node --check).
+- La discussion et le café : un fichier de code nommé dans les derniers messages (ou le seul du projet si un numéro de ligne est cité) est montré numéroté autour des lignes citées (± 40, « lignes 249 à 306 » compris) et jusqu'à la fin (le point d'entrée) — `boite_projets.extrait_cite`. Avant, il ne voyait que les 60 premières lignes et demandait « montre-moi les lignes 1060 à 1070 ». Consigne : donner la ligne exacte, en regardant la fonction qui la contient (sa 1re réponse sur doBatch aurait fait une récursion sans fin). Rejoué sans enregistrer sur la vraie discussion : bonne réponse (supprimer 1066, `app.doScript(appliquerMicrotypographie, …)` à la ligne 1183), 33 s.
+- Non fait sans son accord : corriger le résultat de la 635 et sa copie dans le dossier Scripts d'InDesign.
+
 ## 🗓 13 décembre 2026 (suite) — tout lit tout ; une correction = une tâche
 
 Retours de Tom : « il faut que tout lise tout » ; une correction de script demandée dans « Discuter avec l'IA » a donné 10 tâches + 2 veilles (projet 232, tâches 634-645).

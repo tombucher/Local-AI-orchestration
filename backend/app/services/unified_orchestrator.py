@@ -38,6 +38,7 @@ from app.services.code_cleanup import (
     extraire_en_ligne, fichier_plausible, join_multi_file, retirer_preambule, split_multi_file,
 )
 from app.services.code_language import effective_path, file_slug
+from app.services.code_extendscript import NOTE_EXTENDSCRIPT, corriger_extendscript, est_extendscript
 from app.services.project_memory import build_project_memory, score_against_memory
 from app.services.task_progress import clear_progress, set_progress, task_finished, task_started
 from app.services.project_documents import build_document_context
@@ -395,17 +396,29 @@ class UnifiedOrchestrator:
             await self._generer_page(task, model, workspace.text, workspace.bundle, reference, documents.images)
             return
 
+        # Script Adobe (.jsx) : les pièges d'ExtendScript, dits au modèle puis corrigés
+        chemin_vise = workspace.own_path or (task.task_metadata or {}).get('artifact_path')
+        adobe = est_extendscript(chemin_vise, "") and bool(re.search(
+            r"indesign|illustrator|photoshop|extendscript|after effects|adobe",
+            f"{task.title} {task.description or ''} {project.name}", re.IGNORECASE))
         set_progress(task.id, "generation", f"Génération du code par {model}…")
         code = await self.llm_client.generate_code(
             task, model_override=model,
-            workspace_context=workspace.text,
+            workspace_context=(workspace.text or "") + (NOTE_EXTENDSCRIPT if adobe else ""),
             document_context=reference or None,
             images=documents.images or None,
         )
         code = retirer_preambule(code, workspace.own_path)
+        code, corrections = corriger_extendscript(chemin_vise, code)
+        if corrections:
+            logger.info(f"🩹 Tâche {task.id} : {' ; '.join(corrections)}")
         task.generated_code = code
         # Sortie coupée par la limite de longueur : dit à l'écran de validation
         metadata = dict(task.task_metadata or {})
+        if corrections:
+            metadata['corrections_auto'] = corrections
+        else:
+            metadata.pop('corrections_auto', None)
         if getattr(self.llm_client, 'derniere_sortie_tronquee', False):
             metadata['fichiers_tronques'] = list(split_multi_file(code)) or [workspace.own_path or 'le résultat']
         else:
