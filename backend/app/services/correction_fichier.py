@@ -47,6 +47,10 @@ SIGNE_D_ERREUR = re.compile(
     r"erreur|error|exception|is not a function|is not defined|undefined|syntax|plant[ée]|bug|"
     r"ne (?:marche|fonctionne|se lance) (?:pas|plus)|corrige",
     re.IGNORECASE)
+# Une réécriture n'est pas une correction de quelques lignes : c'est une tâche
+# (« réécris le script avec la recherche GREP », 14/12)
+REECRITURE = re.compile(r"r[ée][ée]cri|r[ée]g[ée]n[ée]r|refai[st]|refonte|tout le (?:script|fichier)|from scratch",
+                        re.IGNORECASE)
 MAX_MODIFICATIONS = 8
 MAX_LIGNES_REMPLACEES = 60
 MAX_VERSIONS = 5
@@ -85,7 +89,7 @@ class Resultat:
 
 async def fichier_signale(db: AsyncSession, projet: Project, message: str) -> Optional[ProducedFile]:
     """Le fichier de code dont il signale l'erreur, s'il en signale une."""
-    if not message or not SIGNE_D_ERREUR.search(message):
+    if not message or not SIGNE_D_ERREUR.search(message) or REECRITURE.search(message):
         return None
     code = (await collect_project_files(db, projet)).code
     cites = [f for f in code if boite.est_cite(f.path, message)]

@@ -26,7 +26,13 @@ CE FICHIER EST UN SCRIPT ADOBE (ExtendScript, norme ES3 de 1999) — ce qui marc
 - pas de let, const, =>, `gabarits`, classes ; pas de Array.indexOf/forEach/map/filter, String.trim, JSON, Object.keys ;
 - dans une expression régulière, écris \\/ pour une barre, même entre crochets : /[\\/\\\\]/ et jamais /[/]/ ;
 - app.doBatch n'existe pas. Pour un seul Annuler dans InDesign : app.doScript(maFonction, ScriptLanguage.JAVASCRIPT, undefined, UndoModes.ENTIRE_SCRIPT, "Nom") en dernière ligne, à la place de l'appel maFonction();
-- n'invente aucune méthode de l'API d'InDesign : si tu n'es pas sûr qu'elle existe, fais autrement."""
+- n'invente aucune méthode de l'API d'InDesign : si tu n'es pas sûr qu'elle existe, fais autrement.
+
+DANS INDESIGN, POUR MODIFIER DU TEXTE EXISTANT :
+- n'écris JAMAIS story.contents = …, paragraph.contents = … ni text.contents = … sur un texte déjà en place : InDesign remplace tout le bloc et perd la mise en forme locale (italiques, styles de caractère, notes de bas de page, blocs ancrés, liens) — sur un livre entier ;
+- passe par la recherche GREP d'InDesign, qui garde la mise en forme : app.findGrepPreferences = app.changeGrepPreferences = NothingEnum.NOTHING; puis app.findGrepPreferences.findWhat = "…"; app.changeGrepPreferences.changeTo = "…"; var n = doc.changeGrep().length; et remets les préférences à NothingEnum.NOTHING à la fin. Le GREP d'InDesign accepte (?<=…), (?=…) et les caractères par leur code, la barre doublée dans la chaîne JavaScript : "\\\\x{202F}" (espace fine insécable), "\\\\x{00A0}" (insécable), "\\\\x{2019}" (apostrophe) ;
+- exposant : app.changeGrepPreferences.position = Position.OT_SUPERSCRIPT (ou Position.SUPERSCRIPT), avec changeTo = "$0" ou sans changeTo, via doc.changeGrep(). characterAttributes n'existe pas ;
+- n'avale pas une erreur en silence (catch vide) : compte-la et dis-la dans le compte rendu, sinon « 0 modification » cache un bug."""
 
 
 def est_extendscript(chemin: Optional[str], code: str) -> bool:

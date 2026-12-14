@@ -147,6 +147,16 @@ async def test_une_question_sans_erreur_reste_une_conversation(db_session, test_
     assert await cf.fichier_signale(db_session, projet, "Comment j'installe microtypographie-fr.jsx ?") is None
     assert await cf.fichier_signale(db_session, projet, "J'ai une erreur dans InDesign") is None   # quel fichier ?
     assert await cf.fichier_signale(db_session, projet, "Syntax error ligne 3") is not None        # le seul script
+    # Une réécriture complète passe par une tâche, pas par trois lignes changées
+    assert await cf.fichier_signale(
+        db_session, projet, "Corrige microtypographie-fr.jsx : réécris-le avec la recherche GREP") is None
+
+
+def test_les_regles_indesign_sont_dites_au_modele():
+    from app.services.code_extendscript import NOTE_EXTENDSCRIPT
+    assert "n'écris JAMAIS story.contents" in NOTE_EXTENDSCRIPT
+    assert "doc.changeGrep()" in NOTE_EXTENDSCRIPT and "Position.OT_SUPERSCRIPT" in NOTE_EXTENDSCRIPT
+    assert '"\\\\x{202F}"' in NOTE_EXTENDSCRIPT   # la barre doublée, telle qu'à écrire en JavaScript
 
 
 @pytest.mark.asyncio
