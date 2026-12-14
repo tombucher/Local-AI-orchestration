@@ -143,6 +143,9 @@ export const TaskCodeReview = ({ task, onErreurs }: TaskCodeReviewProps) => {
     `px-3 py-1.5 text-sm border-b-2 transition-colors ${actif ? 'border-accent text-ink' : 'border-transparent text-ink-soft hover:text-ink'}`;
 
   const tronques: string[] = task.metadata?.fichiers_tronques ?? [];
+  // Relecture des scripts InDesign par l'outil (14/12)
+  const corrige: string[] = task.metadata?.corrections_auto ?? [];
+  const aVerifier: string[] = task.metadata?.a_verifier ?? [];
 
   return (
     <div>
@@ -151,6 +154,26 @@ export const TaskCodeReview = ({ task, onErreurs }: TaskCodeReviewProps) => {
           {tronques.join(', ')} : coupé par la limite de longueur du modèle, donc incomplet. Demande un
           ajustement de ce fichier seulement pour le terminer.
         </p>
+      )}
+      {(corrige.length > 0 || aVerifier.length > 0) && (
+        <div className="mb-3 px-3 py-2 border border-ink-line bg-paper-warm text-sm">
+          {corrige.length > 0 && (
+            <>
+              <p className="kicker mb-1">Relu et corrigé par l'outil</p>
+              <ul className="list-disc pl-5 space-y-0.5 text-ink-soft">
+                {corrige.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            </>
+          )}
+          {aVerifier.length > 0 && (
+            <>
+              <p className="kicker mt-2 mb-1 text-warning">À vérifier : l'outil n'a pas su le corriger</p>
+              <ul className="list-disc pl-5 space-y-0.5 text-warning">
+                {aVerifier.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            </>
+          )}
+        </div>
       )}
       <div className="flex flex-wrap items-end gap-1 border-b border-ink-line mb-3">
         {apercu && (

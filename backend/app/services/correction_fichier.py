@@ -21,6 +21,7 @@ import asyncio
 import logging
 import posixpath
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
@@ -36,7 +37,9 @@ from app.models.task import Task
 from app.services import boite_projets as boite
 from app.services import project_folders as pf
 from app.services.code_cleanup import join_multi_file, safe_path, split_multi_file
-from app.services.code_extendscript import NOTE_EXTENDSCRIPT, corriger_extendscript, equilibre, est_extendscript
+from app.services.code_extendscript import (
+    NOTE_EXTENDSCRIPT, Probleme, corriger_extendscript, equilibre, est_extendscript, relire,
+)
 from app.services.model_registry import llm_limits, log_llm_call, messages_tokens, think_kwargs
 from app.services.project_export import ProducedFile, collect_project_files
 
@@ -81,6 +84,7 @@ class Resultat:
     ecrit_sur_le_mac: Optional[str] = None
     ancienne_sur_le_mac: Optional[str] = None
     refus: Optional[str] = None                            # modifications du modèle écartées : pourquoi
+    reste: List[Probleme] = field(default_factory=list)    # erreurs certaines que la relecture n'a pas pu corriger
 
     @property
     def corrige(self) -> bool:
@@ -126,6 +130,60 @@ def appliquer(texte: str, modifications: List[Modification]) -> Tuple[str, List[
     return "\n".join(lignes), list(reversed(faits))
 
 
+_FERMANTE = re.compile(r"^\s*[}\])]+\s*;?\s*$")
+
+
+def _raccommoder(avant: List[str], apres: List[str], suivante: Optional[str]) -> List[str]:
+    """Les deux maladresses habituelles du modèle (14/12, relecture de la tâche 1265) :
+    il recopie en dernier la ligne qui suit la plage (« compteModifications++; » en
+    double), ou il oublie l'accolade fermante qui terminait la plage. On essaie, dans
+    l'ordre, ce qui rétablit l'équilibre des accolades."""
+    cible = equilibre("\n".join(avant))
+    candidats = []
+    if (apres and suivante is not None and apres[-1].strip() and apres[-1].strip() == suivante.strip()
+            and (len(apres) > len(avant) or avant[-1].strip() != apres[-1].strip())):
+        candidats.append(apres[:-1])          # la ligne suivante recopiée en trop
+    candidats.append(apres)
+    for k in (1, 2):                          # l'accolade de fin oubliée
+        queue = avant[-k:]
+        if len(avant) > k and all(_FERMANTE.match(l) for l in queue):
+            candidats.append(apres + queue)
+    for essai in candidats:
+        if equilibre("\n".join(essai)) == cible:
+            return essai
+    return apres
+
+
+def appliquer_prudemment(texte: str, modifications: List[Modification]) -> Tuple[str, List[str], List[str]]:
+    """Comme `appliquer`, mais une modification douteuse est écartée seule (hors du
+    fichier, chevauchement, trop longue, accolades déséquilibrées même raccommodées) :
+    les bonnes passent. Renvoie (texte, ce qui a changé, ce qui a été écarté)."""
+    lignes = texte.split("\n")
+    total = len(lignes)
+    faits, ecartees = [], []
+    precedent_debut = total + 1
+    for m in sorted(modifications, key=lambda m: (m.ligne_debut, m.ligne_fin), reverse=True):
+        debut, fin = m.ligne_debut, m.ligne_fin
+        ou = f"ligne {debut}" if debut == fin else f"lignes {debut} à {fin}"
+        if not (1 <= debut <= fin <= total) or fin >= precedent_debut or fin - debut + 1 > MAX_LIGNES_REMPLACEES:
+            ecartees.append(f"{ou} : hors du fichier, chevauchante ou trop longue")
+            continue
+        avant = lignes[debut - 1:fin]
+        apres = m.nouveau.split("\n") if m.nouveau.strip() else []
+        if apres and all(_NUMERO.match(l) for l in apres if l.strip()):
+            apres = [_NUMERO.sub("", l) for l in apres]
+        apres = _raccommoder(avant, apres, lignes[fin] if fin < len(lignes) else None)
+        if equilibre("\n".join(apres)) != equilibre("\n".join(avant)):
+            ecartees.append(f"{ou} : accolades ou parenthèses déséquilibrées")
+            continue
+        precedent_debut = debut
+        if [l.rstrip() for l in avant] == [l.rstrip() for l in apres]:
+            continue
+        lignes[debut - 1:fin] = apres
+        faits.append(f"{ou} : {_resume(avant, apres)}")
+    return "\n".join(lignes), list(reversed(faits)), ecartees
+
+
 def _resume(avant: List[str], apres: List[str]) -> str:
     """« `app.doBatch("…");` → `// (géré par app.doScript…)` » : la première ligne qui change."""
     def court(l: str) -> str:
@@ -140,13 +198,18 @@ def _resume(avant: List[str], apres: List[str]) -> str:
     return f"`{court(vieux[0])}` → `{court(neufs[0])}`"
 
 
-def _prompt(chemin: str, extrait: str, total: int, message: str, adobe: bool) -> List[dict]:
+TOM_SIGNALE = "Tom signale ceci (souvent l'erreur affichée par le logiciel, avec le numéro de ligne)"
+RELECTURE_DIT = "La relecture automatique du script a trouvé ces erreurs certaines ; corrige-les toutes"
+
+
+def _prompt(chemin: str, extrait: str, total: int, message: str, adobe: bool,
+            qui: str = TOM_SIGNALE) -> List[dict]:
     systeme = f"""Tu corriges le fichier `{chemin}` ({total} lignes) d'un projet de Tom. Voici les lignes utiles, numérotées comme dans le fichier :
 
 {extrait}
 {NOTE_EXTENDSCRIPT if adobe else ""}
 
-Tom signale ceci (souvent l'erreur affichée par le logiciel, avec le numéro de ligne) :
+{qui} :
 « {message.strip()[:3000]} »
 
 Rends la correction la plus petite qui supprime la cause :
@@ -169,6 +232,49 @@ async def _demander(modele: str, messages: List[dict], client: Optional[Client])
     return Correction.model_validate(_decoder(brut["message"].get("content") or ""))
 
 
+PAR_PASSE = 4   # erreurs renvoyées au modèle à la fois : l'extrait reste lisible
+
+
+async def relire_et_corriger(chemin: str, texte: str, modele: str, client: Optional[Client] = None,
+                             passes: int = 3) -> Tuple[str, List[str], List[Probleme]]:
+    """Relecture d'un script InDesign par l'outil (14/12 : le modèle oubliait les règles
+    qu'on lui donnait). Corrige seul ce qui est sûr, puis renvoie au modèle, lignes
+    numérotées, les erreurs certaines qui restent. Renvoie (texte, ce qui a été
+    corrigé, ce qui reste)."""
+    texte, faits = corriger_extendscript(chemin, texte)
+    reste = relire(chemin, texte)
+    for _ in range(passes):
+        if not reste:
+            break
+        lot = reste[:PAR_PASSE]
+        message = "\n".join(f"- {p}" for p in lot)
+        extrait, total = boite.extrait_cite(texte, message)
+        try:
+            correction = await _demander(modele, _prompt(chemin, extrait, total, message, True, RELECTURE_DIT),
+                                         client)
+            nouveau, changes, ecartees = appliquer_prudemment(texte, correction.modifications)
+            if ecartees:
+                logger.warning(f"🔎 Relecture de {chemin} : écarté {' ; '.join(ecartees)}")
+            if equilibre(nouveau) != equilibre(texte):
+                raise ValueError("ses modifications déséquilibraient les accolades ou les parenthèses")
+        except (ValueError, ValidationError) as e:
+            # JSON mal formé, plage douteuse : une autre passe a ses chances (14/12)
+            logger.warning(f"🔎 Relecture de {chemin} : correction du modèle écartée ({str(e)[:160]})")
+            continue
+        if not changes:
+            break
+        nouveau, auto = corriger_extendscript(chemin, nouveau)
+        apres = relire(chemin, nouveau)
+        if len(apres) >= len(reste):
+            logger.warning(f"🔎 Relecture de {chemin} : la correction n'a rien réglé, on garde la version d'avant")
+            break
+        reglees = Counter(p.quoi for p in reste) - Counter(p.quoi for p in apres)
+        faits += [f"relecture : {quoi.split(' : ')[0][:110]}" + (f" (×{n})" if n > 1 else "")
+                  for quoi, n in reglees.items()] + auto
+        texte, reste = nouveau, apres
+    return texte, faits, reste
+
+
 async def corriger(db: AsyncSession, projet: Project, fichier: ProducedFile, message: str,
                    modele: str, client: Optional[Client] = None) -> Resultat:
     """Corrige `fichier` d'après `message`, l'enregistre et l'écrit dans Production/."""
@@ -179,14 +285,19 @@ async def corriger(db: AsyncSession, projet: Project, fichier: ProducedFile, mes
     try:
         correction = await _demander(modele, _prompt(fichier.path, extrait, total, message, adobe), client)
         res.explication = correction.explication.strip()
-        nouveau, faits = appliquer(texte, correction.modifications)
-        if adobe and equilibre(nouveau) != equilibre(texte):
-            raise ValueError("ses modifications déséquilibraient les accolades ou les parenthèses")
+        if adobe:
+            nouveau, faits, ecartees = appliquer_prudemment(texte, correction.modifications)
+            if ecartees and not faits:
+                raise ValueError(" ; ".join(ecartees))
+            if equilibre(nouveau) != equilibre(texte):
+                raise ValueError("ses modifications déséquilibraient les accolades ou les parenthèses")
+        else:
+            nouveau, faits = appliquer(texte, correction.modifications)
         texte, res.changements = nouveau, faits
     except (ValueError, ValidationError) as e:
         res.refus = str(e)[:200]
         logger.warning(f"🔧 Correction de {fichier.path} par le modèle écartée : {res.refus}")
-    texte, auto = corriger_extendscript(fichier.path, texte)
+    texte, auto, res.reste = await relire_et_corriger(fichier.path, texte, modele, client)
     res.changements += auto
     if texte == fichier.content:
         res.changements = []
@@ -211,6 +322,10 @@ async def _enregistrer(db: AsyncSession, projet: Project, fichier: ProducedFile,
                      "reponse": f"Corrigé depuis la discussion : {message.strip()[:500]}"})
     metadata["versions"] = versions[-MAX_VERSIONS:]
     metadata["corrections_auto"] = res.changements
+    if res.reste:
+        metadata["a_verifier"] = [str(p) for p in res.reste]
+    else:
+        metadata.pop("a_verifier", None)
     task.task_metadata = metadata
 
     dossier = boite.dossier_du_projet(projet)
@@ -263,6 +378,9 @@ def message_pour_tom(res: Resultat) -> str:
         lignes.append(res.explication)
     lignes.append("\n**Ce qui a changé :**")
     lignes += [f"- {c}" for c in res.changements]
+    if res.reste:
+        lignes.append("\n**Ce que je n'ai pas su corriger, à vérifier :**")
+        lignes += [f"- {p}" for p in res.reste[:8]]
     if res.ecrit_sur_le_mac:
         lignes.append(f"\nLe fichier à jour est ici : `{res.ecrit_sur_le_mac}`")
         if res.ancienne_sur_le_mac:

@@ -10,6 +10,7 @@ modèle : `[\\/…]` veut dire la même chose partout.
 """
 
 import re
+from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 # Après ces signes ou mots, une `/` ouvre une expression régulière (pas une division)
@@ -186,15 +187,70 @@ def _complements(code: str) -> List[str]:
             if re.search(motif, code) and f"{nom} =" not in code and f"{nom}=" not in code]
 
 
-def _entete(code: str, noms: List[str]) -> str:
-    corps = {nom: fn for _, nom, fn in _COMPLEMENTS}
-    bloc = ["// --- Ajouté par l'orchestrateur : fonctions absentes d'ExtendScript (ES3) ---"]
-    bloc += [f"if (!{nom}) {{ {nom} = {corps[nom]}; }}" for nom in noms]
-    bloc.append("// --- fin de l'ajout ---")
-    # Après les directives (#target, #include) et le commentaire d'en-tête
+def _entete(code: str, lignes: List[str]) -> str:
+    """Insère `lignes` après les directives (#target, #include) et le commentaire d'en-tête."""
+    bloc = ["// --- Ajouté par l'orchestrateur (relecture des scripts InDesign) ---", *lignes,
+            "// --- fin de l'ajout ---"]
     m = re.match(r"(?:\s*(?:#[^\n]*|//[^\n]*|/\*.*?\*/))*\s*", code, re.DOTALL)
     coupe = m.end() if m else 0
     return code[:coupe] + "\n".join(bloc) + "\n\n" + code[coupe:]
+
+
+def _polyfills(noms: List[str]) -> List[str]:
+    corps = {nom: fn for _, nom, fn in _COMPLEMENTS}
+    return [f"if (!{nom}) {{ {nom} = {corps[nom]}; }}" for nom in noms]
+
+
+# Dans une chaîne donnée au GREP d'InDesign, « \\u00A0 » veut dire « une majuscule
+# suivie de 00A0 » : le code d'un caractère s'y écrit \x{00A0} (14/12, tâche 1265)
+_U_DANS_CHAINE = re.compile(r"\\\\u([0-9A-Fa-f]{4})")
+_GREP = re.compile(r"\b(?:findWhat|changeTo)\s*=\s*(.+)")
+# .superscript / characterAttributes n'existent pas : c'est .position (14/12)
+_SUPERSCRIPT = re.compile(r"(?:\.characterAttributes)?\.superscript\s*=\s*(true|false)\b")
+# Un catch vide : l'erreur disparaît et le compte rendu dit « 0 modification »
+_CATCH_VIDE = re.compile(r"catch\s*\((\w+)\)\s*\{((?:\s|//[^\n]*)*)\}")
+_FONCTION = re.compile(r"function\s+(\w+)\s*\(")
+_SANS_COMPTE = re.compile(r"erreur|error|log|journal|console|reinitialis|nettoy", re.IGNORECASE)
+COMPTEUR = "__erreursIgnorees"
+ALERTE_FINALE = (f'if ({COMPTEUR} > 0) {{ alert({COMPTEUR} + " erreur(s) ignor\\u00E9e(s) pendant le traitement : '
+                 'certaines r\\u00E8gles n\'ont pas \\u00E9t\\u00E9 appliqu\\u00E9es. '
+                 'Signale-le dans la discussion du projet."); }')
+
+
+def _grep_en_x(code: str) -> Tuple[str, List[int]]:
+    """\\uXXXX → \\x{XXXX} dans ce qui part au GREP d'InDesign (findWhat, changeTo, et les
+    variables qu'ils utilisent)."""
+    lignes = code.split("\n")
+    noms = set()
+    for l in lignes:
+        m = _GREP.search(l)
+        if m:
+            noms |= set(re.findall(r"[A-Za-z_$][\w$]*", m.group(1)))
+    affectation = re.compile(r"\b(?:var\s+)?(%s)\s*=(?!=)" % "|".join(map(re.escape, noms))) if noms else None
+    touchees = []
+    for i, l in enumerate(lignes):
+        if _U_DANS_CHAINE.search(l) and (_GREP.search(l) or (affectation and affectation.search(l))):
+            lignes[i] = _U_DANS_CHAINE.sub(lambda m: "\\\\x{" + m.group(1).upper() + "}", l)
+            touchees.append(i + 1)
+    return "\n".join(lignes), touchees
+
+
+def _compter_les_catch_vides(code: str) -> Tuple[str, int]:
+    morceaux, fin, n = [], 0, 0
+    for m in _CATCH_VIDE.finditer(code):
+        fonctions = _FONCTION.findall(code, 0, m.start())
+        if fonctions and _SANS_COMPTE.search(fonctions[-1]):
+            continue  # un journal qui ne s'écrit pas n'est pas une règle ratée
+        corps = m.group(2)
+        retrait = corps[corps.rfind("\n") + 1:] if "\n" in corps else ""
+        if "\n" in corps:   # « catch (e) {\n    // on ignore\n}» : le compteur avant l'accolade, aligné
+            interieur = corps[:corps.rfind("\n")]
+            bloc = f"catch ({m.group(1)}) {{{interieur}\n{retrait}    {COMPTEUR}++;\n{retrait}}}"
+        else:
+            bloc = f"catch ({m.group(1)}) {{ {COMPTEUR}++; }}"
+        morceaux += [code[fin:m.start()], bloc]
+        fin, n = m.end(), n + 1
+    return "".join(morceaux) + code[fin:], n
 
 
 def corriger_extendscript(chemin: Optional[str], code: str) -> Tuple[str, List[str]]:
@@ -222,8 +278,97 @@ def corriger_extendscript(chemin: Optional[str], code: str) -> Tuple[str, List[s
         else:
             faits.append("app.doBatch() n'existe pas : retiré")
 
+    code, touchees = _grep_en_x(code)
+    if touchees:
+        faits.append(f"codes de caractères du GREP écrits \\x{{…}} au lieu de \\u… (ligne "
+                     f"{', '.join(map(str, touchees))}) : \\u y veut dire « une majuscule »")
+
+    lignes_sup = sorted({code.count("\n", 0, m.start()) + 1 for m in _SUPERSCRIPT.finditer(code)})
+    if lignes_sup:
+        code = _SUPERSCRIPT.sub(lambda m: ".position = Position." + ("SUPERSCRIPT" if m.group(1) == "true" else "NORMAL"),
+                                code)
+        faits.append(f".superscript n'existe pas : remplacé par .position = Position.SUPERSCRIPT "
+                     f"(ligne {', '.join(map(str, lignes_sup))})")
+
+    entete: List[str] = []
+    code, vides = _compter_les_catch_vides(code)
+    if vides:
+        if f"var {COMPTEUR}" not in code:
+            entete.append(f"var {COMPTEUR} = 0;  // erreurs que le script avalait en silence")
+        faits.append(f"{vides} erreur(s) avalée(s) en silence : désormais comptées et signalées à la fin du script")
+    if COMPTEUR in code and ALERTE_FINALE not in code:
+        code = code.rstrip() + "\n\n// Ce qui a échoué en silence est dit, pas caché derrière « 0 modification »\n" \
+               + ALERTE_FINALE + "\n"
+
     noms = _complements(code)
     if noms:
-        code = _entete(code, noms)
+        entete += _polyfills(noms)
         faits.append(f"ajouté en tête ce qu'ExtendScript n'a pas : {', '.join(noms)}")
+    if entete:
+        code = _entete(code, entete)
     return code, faits
+
+
+# --------------------------------------------------- relecture : ce qui reste --
+
+@dataclass
+class Probleme:
+    ligne: int
+    quoi: str
+
+    def __str__(self) -> str:
+        return f"Ligne {self.ligne} : {self.quoi}"
+
+
+# Erreurs certaines que l'outil ne sait pas corriger seul : renvoyées au modèle
+_REGLES = [
+    (re.compile(r"\b(?:story|stories(?:\[[^\]]*\]|\.\w+\([^)]*\))|parentStory|paragraph\w*|paragraphs?"
+                r"(?:\[[^\]]*\]|\.\w+\([^)]*\)))\.contents\s*=(?!=)"),
+     "réécrit tout un bloc de texte d'un coup (… .contents = …) : InDesign y perd la mise en forme locale. "
+     "Fais le remplacement avec doc.changeGrep() (app.findGrepPreferences.findWhat / app.changeGrepPreferences.changeTo)"),
+    (re.compile(r"\.baseline\s*=(?!=)"),
+     "baseline ne se modifie pas dans InDesign : pour un exposant, .position = Position.SUPERSCRIPT"),
+    (re.compile(r"characterAttributes"), "characterAttributes n'existe pas dans InDesign"),
+]
+_GUILLEMET_SIMPLE = re.compile(r"\\\\u2018|\\\\x\{2018\}|\\u2018|\u2018")
+_VERS_GUILLEMET = re.compile(r"changeTo\s*=\s*[^;]*(?:OUVRANT|\\u00AB|\\\\x\{00AB\}|«)", re.IGNORECASE)
+_VAR_CONTENTS = re.compile(r"\bvar\s+(\w+)\s*=\s*[^;\n]*\.contents\s*;")
+
+
+def relire(chemin: Optional[str], code: str) -> List[Probleme]:
+    """Les erreurs certaines qui restent dans un script InDesign, ligne par ligne."""
+    if not code or not est_extendscript(chemin, code):
+        return []
+    lignes = code.split("\n")
+    vus, problemes = set(), []
+
+    def ajouter(n: int, quoi: str) -> None:
+        if (n, quoi) not in vus:
+            vus.add((n, quoi))
+            problemes.append(Probleme(n, quoi))
+
+    for i, l in enumerate(lignes, 1):
+        if l.lstrip().startswith(("//", "*", "/*")):
+            continue
+        for motif, quoi in _REGLES:
+            if motif.search(l):
+                ajouter(i, quoi)
+    # ‘ changé en « : dans un texte français, c'est presque toujours une apostrophe mal
+    # codée (14/12 : 2 867 « » sur The Ford, texte extrait d'un PDF)
+    for i, l in enumerate(lignes, 1):
+        if _GUILLEMET_SIMPLE.search(l) and "findWhat" in l:
+            suite = " ".join(lignes[i:i + 3])
+            if _VERS_GUILLEMET.search(suite.split("findWhat")[0]):
+                ajouter(i, "« ‘ » (U+2018) changé en « : dans un texte français, c'est presque toujours une "
+                           "apostrophe mal codée (texte extrait d'un PDF). Change-le en ’ (U+2019), pas en «")
+    # « var t = trouve[i].contents; » puis « t.characters » : contents est une chaîne
+    for m in _VAR_CONTENTS.finditer(code):
+        nom, debut = m.group(1), code.count("\n", 0, m.start()) + 1
+        usage = re.compile(r"\b%s\.(characters|texts|words|contents|insertionPoints)\b" % re.escape(nom))
+        for i in range(debut, min(len(lignes), debut + 40)):
+            if usage.search(lignes[i]):
+                ajouter(i + 1, f"{nom} contient le texte trouvé sous forme de chaîne (… .contents) : "
+                               f"{nom}.{usage.search(lignes[i]).group(1)} n'existe pas. Garde l'objet trouvé "
+                               f"(resultats[i]) et travaille sur ses characters")
+                break
+    return sorted(problemes, key=lambda p: p.ligne)

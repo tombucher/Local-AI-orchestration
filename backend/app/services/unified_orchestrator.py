@@ -38,7 +38,7 @@ from app.services.code_cleanup import (
     extraire_en_ligne, fichier_plausible, join_multi_file, retirer_preambule, split_multi_file,
 )
 from app.services.code_language import effective_path, file_slug
-from app.services.code_extendscript import NOTE_EXTENDSCRIPT, corriger_extendscript, est_extendscript
+from app.services.code_extendscript import NOTE_EXTENDSCRIPT, est_extendscript
 from app.services.project_memory import build_project_memory, score_against_memory
 from app.services.task_progress import clear_progress, set_progress, task_finished, task_started
 from app.services.project_documents import build_document_context
@@ -409,9 +409,17 @@ class UnifiedOrchestrator:
             images=documents.images or None,
         )
         code = retirer_preambule(code, workspace.own_path)
-        code, corrections = corriger_extendscript(chemin_vise, code)
-        if corrections:
-            logger.info(f"🩹 Tâche {task.id} : {' ; '.join(corrections)}")
+        # Relecture d'un script Adobe : corrections sûres, puis le modèle corrige,
+        # lignes numérotées, les erreurs certaines qui restent (14/12)
+        reste = []
+        if est_extendscript(chemin_vise, code):
+            from app.services.correction_fichier import relire_et_corriger
+            set_progress(task.id, "relecture", "Relecture du script par l'outil…")
+            code, corrections, reste = await relire_et_corriger(chemin_vise, code, model)
+        else:
+            corrections = []
+        if corrections or reste:
+            logger.info(f"🩹 Tâche {task.id} : {' ; '.join(corrections)} — reste {len(reste)}")
         task.generated_code = code
         # Sortie coupée par la limite de longueur : dit à l'écran de validation
         metadata = dict(task.task_metadata or {})
@@ -419,6 +427,10 @@ class UnifiedOrchestrator:
             metadata['corrections_auto'] = corrections
         else:
             metadata.pop('corrections_auto', None)
+        if reste:
+            metadata['a_verifier'] = [str(p) for p in reste]
+        else:
+            metadata.pop('a_verifier', None)
         if getattr(self.llm_client, 'derniere_sortie_tronquee', False):
             metadata['fichiers_tronques'] = list(split_multi_file(code)) or [workspace.own_path or 'le résultat']
         else:
