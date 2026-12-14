@@ -256,6 +256,40 @@ class IdeationService:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
+    async def _fichier_signale(self, project_id: int, history: List[IdeationMessage]):
+        """(projet, fichier) quand son dernier message signale une erreur dans un fichier
+        de code du projet : l'outil le corrige lui-même (14/12 : « il faut que mon
+        outil puisse le faire »)."""
+        from app.services import correction_fichier
+        if not history or history[-1].role != MessageRole.USER:
+            return None
+        project = (await self.db.execute(select(Project).where(Project.id == project_id))).scalar_one_or_none()
+        if project is None or project.status == ProjectStatus.IDEATION:
+            return None
+        try:
+            fichier = await correction_fichier.fichier_signale(self.db, project, history[-1].content)
+        except Exception as e:
+            logger.warning(f"🔧 Fichier signalé introuvable (projet {project_id}) : {e}")
+            return None
+        return (project, fichier) if fichier else None
+
+    async def _corriger(self, project: Project, fichier, message: str) -> str:
+        """Corrige le fichier et renvoie la réponse de la discussion."""
+        from app.models.user_settings import UserSettings
+        from app.services import correction_fichier
+        reglages = (await self.db.execute(
+            select(UserSettings).where(UserSettings.user_id == project.user_id))).scalar_one_or_none()
+        modele = resolve_model(reglages.ollama_model_code if reglages and reglages.ollama_model_code
+                               else self.model, "code")
+        try:
+            res = await correction_fichier.corriger(self.db, project, fichier, message, modele)
+        except Exception as e:
+            logger.exception(f"🔧 Correction de {fichier.path} impossible")
+            return (f"Je n'ai pas pu corriger `{fichier.path}` : {str(e)[:200]}. "
+                    "Réessaie dans un moment, ou redis-moi l'erreur exacte.")
+        logger.info(f"🔧 {fichier.path} corrigé depuis la discussion : {res.changements or 'rien'}")
+        return correction_fichier.message_pour_tom(res)
+
     async def _avec_le_dossier(self, project_id: int, messages: List[Dict[str, str]],
                                history: List[IdeationMessage]) -> None:
         """Projet déjà en cours : la discussion voit ses fichiers (13/12 : « il faut
@@ -395,6 +429,20 @@ AVEC CE DOSSIER :
         # Récupérer l'historique complet
         history = await self.get_conversation_history(project_id)
 
+        # Une erreur signalée dans un fichier du projet : l'outil le corrige lui-même
+        signale = await self._fichier_signale(project_id, history)
+        if signale:
+            debut = datetime.now()
+            texte = await self._corriger(*signale, history[-1].content)
+            assistant_msg = IdeationMessage(
+                project_id=project_id, role=MessageRole.ASSISTANT, content=texte,
+                meta={"correction": signale[1].path,
+                      "response_time_ms": int((datetime.now() - debut).total_seconds() * 1000)})
+            self.db.add(assistant_msg)
+            await self.db.commit()
+            await self.db.refresh(assistant_msg)
+            return assistant_msg
+
         # Formater pour Ollama
         messages = self._format_messages_for_ollama(history)
         await self._avec_le_dossier(project_id, messages, history)
@@ -491,6 +539,21 @@ AVEC CE DOSSIER :
 
         # Récupérer l'historique complet
         history = await self.get_conversation_history(project_id)
+
+        # Une erreur signalée dans un fichier du projet : l'outil le corrige lui-même
+        signale = await self._fichier_signale(project_id, history)
+        if signale:
+            debut = datetime.now()
+            annonce = f"Je corrige `{signale[1].path}`…\n\n"
+            yield annonce
+            texte = await self._corriger(*signale, history[-1].content)
+            yield texte
+            self.db.add(IdeationMessage(
+                project_id=project_id, role=MessageRole.ASSISTANT, content=(annonce + texte).strip(),
+                meta={"correction": signale[1].path, "streaming": True,
+                      "response_time_ms": int((datetime.now() - debut).total_seconds() * 1000)}))
+            await self.db.commit()
+            return
 
         # Formater pour Ollama
         messages = self._format_messages_for_ollama(history)

@@ -62,10 +62,20 @@ def _fin_regex(code: str, debut: int) -> Tuple[Optional[int], List[int]]:
     return None, []
 
 
-def barres_a_echapper(code: str) -> List[int]:
-    """Positions des `/` non échappées dans une classe `[…]` d'expression régulière."""
+def _parcourir(code: str) -> Tuple[List[int], str]:
+    """(positions des `/` non échappées en classe d'expression régulière, squelette).
+
+    Le squelette est le code sans chaînes, commentaires ni expressions régulières
+    (remplacés par des espaces) : de quoi compter accolades et parenthèses."""
     positions: List[int] = []
+    squelette = list(code)
     precedent = ""  # dernier signe ou mot significatif
+
+    def effacer(a: int, b: int) -> None:
+        for k in range(a, min(b, len(code))):
+            if squelette[k] != "\n":
+                squelette[k] = " "
+
     i, n = 0, len(code)
     while i < n:
         c = code[i]
@@ -73,10 +83,14 @@ def barres_a_echapper(code: str) -> List[int]:
             i += 1
         elif code.startswith("//", i):
             fin = code.find("\n", i)
-            i = n if fin < 0 else fin
+            fin = n if fin < 0 else fin
+            effacer(i, fin)
+            i = fin
         elif code.startswith("/*", i):
             fin = code.find("*/", i + 2)
-            i = n if fin < 0 else fin + 2
+            fin = n if fin < 0 else fin + 2
+            effacer(i, fin)
+            i = fin
         elif c in "'\"`":
             j = i + 1
             while j < n and code[j] != c:
@@ -85,6 +99,7 @@ def barres_a_echapper(code: str) -> List[int]:
                 elif code[j] == "\n" and c != "`":
                     break
                 j += 1
+            effacer(i, j + 1)
             i, precedent = j + 1, "chaîne"
         elif c == "/" and (not precedent or precedent in _AVANT_REGEX_SIGNES
                            or precedent in _AVANT_REGEX_MOTS):
@@ -93,6 +108,7 @@ def barres_a_echapper(code: str) -> List[int]:
                 i, precedent = i + 1, "/"
             else:
                 positions.extend(barres)
+                effacer(i, fin + 1)
                 i = fin + 1
                 while i < n and (code[i].isalnum() or code[i] in "_$"):
                     i += 1  # drapeaux g, i, m…
@@ -107,7 +123,18 @@ def barres_a_echapper(code: str) -> List[int]:
                 precedent = "nombre"
             else:
                 precedent, i = c, i + 1
-    return positions
+    return positions, "".join(squelette)
+
+
+def barres_a_echapper(code: str) -> List[int]:
+    """Positions des `/` non échappées dans une classe `[…]` d'expression régulière."""
+    return _parcourir(code)[0]
+
+
+def equilibre(code: str) -> Tuple[int, int, int]:
+    """Accolades, parenthèses, crochets ouverts moins fermés (hors chaînes et commentaires)."""
+    sq = _parcourir(code)[1]
+    return sq.count("{") - sq.count("}"), sq.count("(") - sq.count(")"), sq.count("[") - sq.count("]")
 
 
 # Ce que les modèles écrivent et qu'ExtendScript n'a pas (14/12 : « app.doBatch is

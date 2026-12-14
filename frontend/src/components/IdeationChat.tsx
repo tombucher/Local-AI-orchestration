@@ -9,6 +9,10 @@ import { Send, Loader2 } from 'lucide-react';
 import { ideationService } from '../services/ideation';
 import type { IdeationMessage } from '../types/ideation.types';
 import toast from 'react-hot-toast';
+import { MarkdownViewer } from './tasks/taskTypeUtils';
+
+// Réponse mise en forme (étapes, `chemins`, **gras**) : rendue, pas affichée brute
+const MISE_EN_FORME = /\*\*|`|^\s*(\d+\.|-) /m;
 
 interface IdeationChatProps {
   projectId: number;
@@ -178,7 +182,13 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
                   : 'text-ink border-l-2 border-accent pl-4 py-1'
               }`}
             >
-              {message.content}
+              {message.role === 'ASSISTANT' && MISE_EN_FORME.test(message.content) ? (
+                <div className="whitespace-normal">
+                  <MarkdownViewer content={message.content} />
+                </div>
+              ) : (
+                message.content
+              )}
             </div>
           </div>
         ))}
