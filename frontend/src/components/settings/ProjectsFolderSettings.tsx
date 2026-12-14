@@ -245,9 +245,9 @@ export const ProjectsFolderSettings = () => {
               {rapport && (
                 <div className="mt-4 text-sm">
                   <p className="text-ink">{resumer(rapport)}</p>
-                  {rapport.kept.length > 0 && (
+                  {(rapport.archived ?? []).length > 0 && (
                     <p className="text-ink-soft mt-1">
-                      Non écrasés car retouchés à la main : {rapport.kept.join(', ')}
+                      Ta version précédente est rangée dans Production/archives : {rapport.archived!.join(', ')}
                     </p>
                   )}
                   {rapport.warnings.length > 0 && (

@@ -23,12 +23,14 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +52,7 @@ logger = logging.getLogger(__name__)
 
 SORTIES = "Production"
 MANIFESTE = ".orchestrateur.json"
+ARCHIVES = "archives"  # dans Production/ : ce qui était sur le Mac avant une nouvelle version
 MAX_TAILLE_FICHE = 512 * 1024
 NOMS_PREFERES = ("projet.md", "README.md", "readme.md")
 MAX_FICHIERS_AFFICHES = 200
@@ -200,6 +203,20 @@ def _ecrire_atomique(chemin: Path, contenu: str) -> None:
         raise
 
 
+def archiver(sortie: Path, rel: str, contenu: str) -> Path:
+    """Range `contenu` (la version de `rel` qui était sur le Mac) dans Production/archives/,
+    datée : « microtypographie-fr (2026-12-14 10h31).jsx ». Rien ne se perd."""
+    dossier, nom = posixpath.split(rel)
+    racine, ext = posixpath.splitext(nom)
+    quand = datetime.now(ZoneInfo("Europe/Paris")).strftime("%Y-%m-%d %Hh%M")
+    base = sortie / ARCHIVES / dossier
+    garde, n = base / f"{racine} ({quand}){ext}", 2
+    while garde.exists():
+        garde, n = base / f"{racine} ({quand}) {n}{ext}", n + 1
+    _ecrire_atomique(garde, contenu)
+    return garde
+
+
 # ------------------------------------------------------------ rapport --
 
 @dataclass
@@ -209,6 +226,7 @@ class SyncReport:
     checked: List[str] = field(default_factory=list)       # cases cochées dans les fiches
     exported: List[str] = field(default_factory=list)      # fichiers écrits dans Production/
     kept: List[str] = field(default_factory=list)          # retouchés à la main, non écrasés
+    archived: List[str] = field(default_factory=list)      # version du Mac rangée dans Production/archives/
     moved: List[str] = field(default_factory=list)         # dossiers déplacés/renommés, retrouvés
     warnings: List[str] = field(default_factory=list)
 
@@ -434,7 +452,7 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
         manifeste = {}
 
     change = False
-    ecrits = []
+    ecrits, archives = [], []
     for f in fichiers:
         rel = safe_path(f.path)
         if not rel:
@@ -444,24 +462,30 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
             continue
         voulu = _empreinte(f.content)
         if cible.exists():
-            actuel = _empreinte(cible.read_text(encoding="utf-8", errors="replace"))
+            texte = cible.read_text(encoding="utf-8", errors="replace")
+            actuel = _empreinte(texte)
             if actuel == voulu:
                 continue
             if actuel != manifeste.get(rel):
-                # Retouché à la main depuis notre dernière écriture : on n'écrase pas
-                if manifeste.get(f"{rel}#signale") != voulu:
-                    report.kept.append(f"{project.name} — {rel}")
-                    manifeste[f"{rel}#signale"] = voulu
-                    change = True
-                continue
+                # Modifié sur le Mac depuis notre dernière écriture. L'outil n'a rien
+                # de nouveau : on laisse la retouche. Il a une nouvelle version : celle
+                # du Mac part dans archives/ et la nouvelle prend sa place (14/12 : la
+                # tâche 635 n'arrivait jamais dans Production, l'ancien script y restait).
+                if manifeste.get(rel) == voulu:
+                    continue
+                garde = archiver(sortie, rel, texte)
+                report.archived.append(f"{project.name} — {rel}")
+                archives.append(f"{SORTIES}/{garde.relative_to(sortie).as_posix()}")
         _ecrire_atomique(cible, f.content)
         manifeste[rel] = voulu
-        manifeste.pop(f"{rel}#signale", None)
+        manifeste.pop(f"{rel}#signale", None)  # ancien marqueur « retouché, signalé »
         report.exported.append(f"{project.name} — {rel}")
         ecrits.append(f"{SORTIES}/{rel}")
         change = True
     if ecrits:
         from app.services.boite_projets import noter  # import circulaire sinon
+        if archives:
+            noter(project, "l'outil", "a rangé ta version précédente dans archives", archives)
         noter(project, "l'outil", "a écrit sur ton Mac", ecrits)
     if change:
         _ecrire_atomique(chemin_manifeste, json.dumps(manifeste, ensure_ascii=False, indent=1))

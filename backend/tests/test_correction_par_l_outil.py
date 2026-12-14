@@ -118,7 +118,7 @@ async def test_la_discussion_corrige_le_fichier_elle_meme(db_session, test_user,
 
     # Sur le Mac : Production/ à jour, l'ancienne rangée, le manifeste au courant
     assert (mac / "Production" / "microtypographie-fr.jsx").read_text(encoding="utf-8") == code
-    anciennes = list((mac / "Production" / cf.ANCIENNES).iterdir())
+    anciennes = list((mac / "Production" / pf.ARCHIVES).iterdir())
     assert [a.read_text(encoding="utf-8") for a in anciennes] == ["// ma version retouchée\n"]
     manifeste = json.loads((mac / "Production" / pf.MANIFESTE).read_text(encoding="utf-8"))
     assert manifeste["microtypographie-fr.jsx"] == pf._empreinte(code)

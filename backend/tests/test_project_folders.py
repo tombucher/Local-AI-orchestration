@@ -217,7 +217,10 @@ async def test_tache_terminee_cochee_dans_la_fiche_une_seule_fois(db_session, mo
 
 
 @pytest.mark.asyncio
-async def test_production_ecrite_sans_ecraser_une_retouche(db_session, moi, mac):
+async def test_production_nouvelle_version_et_archives(db_session, moi, mac):
+    """14/12 : un fichier modifié sur le Mac bloquait pour toujours les nouvelles
+    versions (le script de la tâche 635 n'arrivait jamais dans Production). Tom :
+    « l'outil archive la version présente sur mon Mac et sauvegarde la bonne »."""
     _ecrire(mac, "Tickets", "tickets.md", FICHE)
     await pf.sync_user(db_session, moi)
     projet_id = (await db_session.execute(select(Project.id))).scalar_one()
@@ -226,18 +229,29 @@ async def test_production_ecrite_sans_ecraser_une_retouche(db_session, moi, mac)
     await db_session.commit()
 
     await pf.sync_user(db_session, moi)
-    sortie = mac / "Projets" / "Tickets" / "Production" / "index.html"
+    production = mac / "Projets" / "Tickets" / "Production"
+    sortie = production / "index.html"
     assert sortie.read_text() == "<p>v1</p>\n"
 
+    # Retouché sur le Mac, l'outil n'a rien de nouveau : la retouche reste
     sortie.write_text("<p>retouché à la main</p>")
+    rapport = await pf.sync_user(db_session, moi)
+    assert sortie.read_text() == "<p>retouché à la main</p>" and rapport.archived == []
+
+    # Une nouvelle version arrive : la retouche part dans archives/, la nouvelle la remplace
     page = (await _taches(db_session, projet_id))["Page web"]
     page.generated_code = "<p>v2</p>"
     await db_session.commit()
     rapport = await pf.sync_user(db_session, moi)
-    assert sortie.read_text() == "<p>retouché à la main</p>"
-    assert rapport.kept == ["Tickets de veille — index.html"]
-    # signalé une fois, pas à chaque passage
-    assert (await pf.sync_user(db_session, moi)).kept == []
+    assert sortie.read_text() == "<p>v2</p>\n"
+    assert rapport.archived == ["Tickets de veille — index.html"]
+    archives = list((production / pf.ARCHIVES).iterdir())
+    assert len(archives) == 1 and archives[0].name.startswith("index (") and archives[0].suffix == ".html"
+    assert archives[0].read_text() == "<p>retouché à la main</p>"
+    # Une fois rangée, plus rien ne bouge
+    rapport = await pf.sync_user(db_session, moi)
+    assert rapport.archived == [] and rapport.exported == []
+    assert len(list((production / pf.ARCHIVES).iterdir())) == 1
 
 
 @pytest.mark.asyncio

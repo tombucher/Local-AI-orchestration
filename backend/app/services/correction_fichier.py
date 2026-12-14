@@ -13,8 +13,8 @@ fait corriger ce fichier par l'outil.
   chevauchent ou déséquilibrent accolades et parenthèses ;
 - puis les pièges connus d'ExtendScript sont corrigés sans modèle ;
 - la version précédente est gardée dans la tâche (metadata.versions) et,
-  sur le Mac, dans Production/anciennes versions/ ; le fichier corrigé
-  remplace celui de Production/ (même retouché à la main : il l'a demandé).
+  sur le Mac, dans Production/archives/ ; le fichier corrigé
+  remplace celui de Production/.
 """
 
 import asyncio
@@ -24,7 +24,6 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
-from zoneinfo import ZoneInfo
 
 from ollama import Client
 from pydantic import BaseModel, Field, ValidationError
@@ -51,7 +50,6 @@ SIGNE_D_ERREUR = re.compile(
 MAX_MODIFICATIONS = 8
 MAX_LIGNES_REMPLACEES = 60
 MAX_VERSIONS = 5
-ANCIENNES = "anciennes versions"
 SORTIE = 3000  # jetons de sortie : des remplacements, pas un fichier
 _NUMERO = re.compile(r"^\s*\d{1,5} \| ?")
 
@@ -225,7 +223,7 @@ async def _enregistrer(db: AsyncSession, projet: Project, fichier: ProducedFile,
 
 def _ecrire(dossier, rel: str, texte: str) -> Tuple[str, Optional[str]]:
     """Écrit le fichier corrigé dans Production/ ; l'ancien, s'il diffère, va dans
-    Production/anciennes versions/. Renvoie les deux chemins tels qu'il les voit."""
+    Production/archives/. Renvoie les deux chemins tels qu'il les voit."""
     import json
     sortie = (dossier / pf.SORTIES).resolve()
     cible = (sortie / rel).resolve()
@@ -235,11 +233,7 @@ def _ecrire(dossier, rel: str, texte: str) -> Tuple[str, Optional[str]]:
     if cible.exists():
         actuel = cible.read_text(encoding="utf-8", errors="replace")
         if actuel != texte:
-            quand = datetime.now(ZoneInfo("Europe/Paris")).strftime("%d-%m %Hh%M")
-            racine, ext = posixpath.splitext(posixpath.basename(rel))
-            garde = sortie / ANCIENNES / f"{racine} ({quand}){ext}"
-            pf._ecrire_atomique(garde, actuel)
-            ancienne = pf.display_path(pf.relative(garde))
+            ancienne = pf.display_path(pf.relative(pf.archiver(sortie, rel, actuel)))
     pf._ecrire_atomique(cible, texte)
     # Le manifeste sait que c'est l'outil qui l'a écrit : la synchro ne le prend pas pour une retouche
     chemin_manifeste = sortie / pf.MANIFESTE

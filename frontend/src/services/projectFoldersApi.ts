@@ -25,6 +25,7 @@ export interface SyncReport {
   checked: string[];
   exported: string[];
   kept: string[];
+  archived?: string[];
   warnings: string[];
 }
 
