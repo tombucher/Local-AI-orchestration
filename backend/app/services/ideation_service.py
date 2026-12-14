@@ -10,7 +10,7 @@ import json
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models.project import Project, ProjectStatus
@@ -708,6 +708,25 @@ Analyse cette conversation et extrais les informations clés du projet au format
 
         content_lower = message_content.lower()
         return any(variation in content_lower for variation in variations)
+
+    async def effacer_a_partir(self, project_id: int, message_id: int) -> int:
+        """Revenir à un endroit de la discussion (14/12, demande de Tom) : efface ce
+        message de Tom et tout ce qui le suit, pour le modifier et le renvoyer.
+        Renvoie le nombre de messages effacés ; ValueError si ce n'est pas un
+        message de Tom de ce projet."""
+        msg = (await self.db.execute(select(IdeationMessage).where(
+            IdeationMessage.id == message_id, IdeationMessage.project_id == project_id))).scalar_one_or_none()
+        if not msg or msg.role != MessageRole.USER:
+            raise ValueError("On ne revient qu'à un de tes messages")
+        suite = (await self.db.execute(select(IdeationMessage).where(
+            IdeationMessage.project_id == project_id,
+            or_(IdeationMessage.created_at > msg.created_at,
+                and_(IdeationMessage.created_at == msg.created_at, IdeationMessage.id >= msg.id)),
+        ))).scalars().all()
+        for m in suite:
+            await self.db.delete(m)
+        await self.db.commit()
+        return len(suite)
 
     async def save_transcript(self, project_id: int) -> int:
         """Garde la discussion pour l'analyse, sans changer le statut du projet.

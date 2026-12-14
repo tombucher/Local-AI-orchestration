@@ -282,6 +282,26 @@ async def save_ideation_transcript(
     return {"project_id": project_id, "messages": messages}
 
 
+@router.delete("/messages/{project_id}/{message_id}")
+async def effacer_a_partir(
+    project_id: int,
+    message_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Efface un message de Tom et tout ce qui le suit : la discussion reprend
+    à cet endroit (pour modifier ce message et le renvoyer)."""
+    project = (await db.execute(select(Project).where(
+        Project.id == project_id, Project.user_id == current_user.id))).scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Projet introuvable")
+    try:
+        n = await IdeationService(db, user_id=current_user.id).effacer_a_partir(project_id, message_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return {"project_id": project_id, "efface": n}
+
+
 @router.post("/complete/{project_id}", response_model=IdeationCompleteResponse)
 async def complete_ideation(
     project_id: int,

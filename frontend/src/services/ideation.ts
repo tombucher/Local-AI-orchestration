@@ -117,6 +117,14 @@ export const ideationService = {
   },
 
   /**
+   * Revient à un message de Tom : l'efface avec tout ce qui le suit
+   */
+  effacerAPartir: async (projectId: number, messageId: number): Promise<{ efface: number }> => {
+    const response = await api.delete(`/ideation/messages/${projectId}/${messageId}`);
+    return response.data;
+  },
+
+  /**
    * Finalise la phase d'idéation et passe le projet en statut PLANNING
    */
   completeIdeation: async (projectId: number): Promise<IdeationCompleteResponse> => {

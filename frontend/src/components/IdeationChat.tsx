@@ -26,6 +26,8 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
+  // Revenir à un de mes messages pour le modifier et le renvoyer (14/12)
+  const [enEdition, setEnEdition] = useState<{ id: number; texte: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -74,11 +76,11 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
     }
   };
 
-  const handleSendMessage = async () => {
-    if (!inputValue.trim() || isStreaming) return;
+  const handleSendMessage = async (texte?: string) => {
+    const userMessage = (texte ?? inputValue).trim();
+    if (!userMessage || isStreaming) return;
 
-    const userMessage = inputValue.trim();
-    setInputValue('');
+    if (texte === undefined) setInputValue('');
     setIsStreaming(true);
     setStreamingContent('');
 
@@ -123,6 +125,39 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
       setIsStreaming(false);
       setStreamingContent('');
       toast.error('Erreur lors de l\'envoi du message');
+    }
+  };
+
+  // Les messages qui suivent `index` (compris), effacés pour reprendre la discussion là
+  const couperA = async (index: number): Promise<boolean> => {
+    try {
+      await ideationService.effacerAPartir(projectId, messages[index].id);
+      setMessages((prev) => prev.slice(0, index));
+      return true;
+    } catch {
+      return false; // l'intercepteur de l'API affiche déjà l'erreur
+    }
+  };
+
+  const renvoyer = async (index: number) => {
+    if (!enEdition?.texte.trim() || isStreaming) return;
+    const texte = enEdition.texte;
+    if (await couperA(index)) {
+      setEnEdition(null);
+      handleSendMessage(texte);
+    }
+  };
+
+  const effacer = async (index: number) => {
+    const suivants = messages.length - index - 1;
+    const question = suivants > 0
+      ? `Effacer ce message et ${suivants > 1 ? `les ${suivants} qui suivent` : 'celui qui suit'} ? La discussion reprendra à cet endroit.`
+      : 'Effacer ce message ?';
+    if (!window.confirm(question)) return;
+    const texte = messages[index].content;
+    if (await couperA(index)) {
+      setInputValue(texte); // à retravailler avant de le renvoyer
+      inputRef.current?.focus();
     }
   };
 
@@ -172,6 +207,35 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
               <span className="text-[10px] text-ink-faint figures">{formatTimestamp(message.created_at)}</span>
             </div>
 
+            {enEdition?.id === message.id ? (
+              <div className="w-full max-w-[85%]">
+                <textarea
+                  autoFocus
+                  value={enEdition.texte}
+                  onChange={(e) => setEnEdition({ id: message.id, texte: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); renvoyer(index); }
+                    if (e.key === 'Escape') setEnEdition(null);
+                  }}
+                  rows={Math.min(12, Math.max(3, enEdition.texte.split('\n').length + 1))}
+                  className="w-full px-4 py-3 bg-paper-card border border-ink focus:outline-none focus:ring-1 focus:ring-ink resize-y text-sm"
+                />
+                <div className="flex items-center justify-end gap-3 mt-1 text-xs">
+                  {index < messages.length - 1 && (
+                    <span className="text-ink-faint mr-auto">La suite de la discussion sera effacée.</span>
+                  )}
+                  <button onClick={() => setEnEdition(null)} className="text-ink-soft hover:text-ink">Annuler</button>
+                  <button
+                    onClick={() => renvoyer(index)}
+                    disabled={!enEdition.texte.trim() || isStreaming}
+                    className="px-3 py-1 bg-accent text-white hover:bg-accent-deep disabled:opacity-50"
+                  >
+                    Renvoyer
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             {/* Bloc de message : encre pour vous, filet vermillon pour l'assistant */}
             <div
               className={`max-w-[85%] text-sm leading-relaxed whitespace-pre-wrap break-words ${
@@ -190,6 +254,18 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
                 message.content
               )}
             </div>
+            {message.role === 'USER' && message.id < 1e12 && !isStreaming && (
+              <div className="flex gap-3 mt-1 text-xs text-ink-faint">
+                <button onClick={() => setEnEdition({ id: message.id, texte: message.content })} className="hover:text-ink">
+                  Modifier
+                </button>
+                <button onClick={() => effacer(index)} className="hover:text-accent">
+                  Effacer
+                </button>
+              </div>
+            )}
+            </>
+            )}
           </div>
         ))}
 
@@ -237,7 +313,7 @@ export const IdeationChat = ({ projectId, onMessageComplete }: IdeationChatProps
             </div>
           </div>
           <button
-            onClick={handleSendMessage}
+            onClick={() => handleSendMessage()}
             disabled={!inputValue.trim() || isStreaming}
             className="flex items-center justify-center w-12 h-12 bg-accent text-white rounded-none hover:bg-accent-deep disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
