@@ -177,3 +177,18 @@ async def test_la_reponse_de_la_discussion_est_la_correction(db_session, test_us
     assert dernier.meta["correction"] == "microtypographie-fr.jsx"
     await db_session.refresh(tache)
     assert "app.doBatch" not in tache.generated_code
+
+
+@pytest.mark.asyncio
+async def test_la_discussion_d_un_projet_indesign_connait_ses_regles(db_session, test_user):
+    """14/12 : la discussion affirmait « le GREP seul ne peut pas appliquer un style »."""
+    from types import SimpleNamespace
+    projet, _ = await _projet(db_session, test_user)
+    service = IdeationService(db_session, user_id=test_user.id)
+    messages = [{"role": "system", "content": "x"}]
+    await service._avec_le_dossier(projet.id, messages, [SimpleNamespace(
+        role=MessageRole.USER, content="réécris microtypographie-fr.jsx avec la recherche GREP")])
+    systeme = messages[0]["content"]
+    assert "SCRIPTS ADOBE" in systeme and "Position.OT_SUPERSCRIPT" in systeme
+    assert "uniquement en français" in systeme
+    await db_session.rollback()

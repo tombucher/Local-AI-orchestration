@@ -20,6 +20,8 @@ Tom a annulé 636-643 (gardé 635, qui régénère tout le script). 635 a tourn�
 
 - Le script corrigé a tourné sur un livre de 400 pages (« The Ford.indd ») : 4 136 modifications, presque toutes des espaces ; exposants à 0. Causes : `characterAttributes.superscript` n'existe pas (erreur avalée par un catch vide) ; et 8 fonctions réécrivent `story.contents` d'un bloc, ce qui perd la mise en forme locale. Tom prévenu (Cmd+Z annule tout). `NOTE_EXTENDSCRIPT` dit maintenant : jamais `story.contents =` sur du texte en place, passer par `findGrep`/`changeGrep`, exposant par `Position.OT_SUPERSCRIPT`, codes `\\x{202F}` en GREP, pas de catch muet. Une demande de réécriture (« réécris », « régénère », « tout le script »…) ne déclenche plus la petite correction de la discussion (`REECRITURE`) : elle passe par une tâche.
 
+- La discussion, elle, ne recevait pas ces règles : à « réécris avec la recherche GREP » elle répondait « le GREP seul ne peut pas appliquer un style » (faux), posait trois questions, promettait de « générer le fichier », et un mot chinois s'est glissé. Désormais, pour un projet Adobe (`code_extendscript.PROJET_ADOBE` : nom, description ou fichiers .jsx), `_avec_le_dossier` ajoute `NOTE_EXTENDSCRIPT` ; et : ce n'est pas elle qui écrit le fichier, pas de questions s'il a dit ce qu'il veut, uniquement en français. Rejoué sans enregistrer sur son message : tâche résumée, exposants par `Position.OT_SUPERSCRIPT`, « clique sur Proposer des tâches », 18 s.
+
 ## 🗓 13 décembre 2026 (suite) — tout lit tout ; une correction = une tâche
 
 Retours de Tom : « il faut que tout lise tout » ; une correction de script demandée dans « Discuter avec l'IA » a donné 10 tâches + 2 veilles (projet 232, tâches 634-645).

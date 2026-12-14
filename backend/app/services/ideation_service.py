@@ -313,7 +313,15 @@ LE PROJET EST DÉJÀ EN COURS. Voici son dossier : ses vrais fichiers, que tu as
 AVEC CE DOSSIER :
 - Réponds d'après ces fichiers (cite le fichier, la ligne si c'est du code). Ne dis JAMAIS que tu n'as pas accès à ses fichiers.
 - Une erreur dans son code (« Ligne : 1066 ») : les lignes citées sont ci-dessus, numérotées ; ne les lui redemande pas. Donne la ligne exacte à changer et par quoi, en regardant dans quelle fonction elle se trouve (un appel qui relancerait la fonction où il est écrit tournerait sans fin).
-- S'il demande un travail précis (corriger ou régénérer un fichier, écrire un document), propose-le en UNE tâche et dis-lui de cliquer « Proposer des tâches à partir de la discussion » : seule cette demande deviendra une tâche, pas un nouveau plan. N'écris pas GENERATE_TASKS et ne parle pas de « plan de tâches »."""
+- S'il demande un travail précis (corriger ou régénérer un fichier, écrire un document), propose-le en UNE tâche et dis-lui de cliquer « Proposer des tâches à partir de la discussion » : seule cette demande deviendra une tâche, pas un nouveau plan. N'écris pas GENERATE_TASKS et ne parle pas de « plan de tâches ». Ce n'est pas toi qui écris le fichier : c'est la tâche.
+- S'il a déjà dit ce qu'il veut, ne lui redemande pas de préciser : résume la tâche en deux ou trois lignes et dis-lui de cliquer. Une seule question au plus, et seulement s'il manque vraiment quelque chose.
+- Écris uniquement en français : aucun mot d'une autre langue."""
+        # Scripts Adobe : ce qu'elle dit du code doit tenir (14/12 : « le GREP ne peut
+        # pas appliquer un style », faux, alors que la génération savait le faire)
+        from app.services.code_extendscript import NOTE_EXTENDSCRIPT, PROJET_ADOBE
+        if PROJET_ADOBE.search(f"{project.name} {project.description or ''} {' '.join(lus)}"):
+            messages[0]["content"] += ("\n\nSES SCRIPTS SONT DES SCRIPTS ADOBE. Ce que tu dis de leur code, "
+                                       "et ce que tu proposes, doit respecter ceci :" + NOTE_EXTENDSCRIPT)
 
     def _format_messages_for_ollama(
         self,

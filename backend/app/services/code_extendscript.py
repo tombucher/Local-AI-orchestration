@@ -35,6 +35,10 @@ DANS INDESIGN, POUR MODIFIER DU TEXTE EXISTANT :
 - n'avale pas une erreur en silence (catch vide) : compte-la et dis-la dans le compte rendu, sinon « 0 modification » cache un bug."""
 
 
+# Un projet de scripts Adobe, d'après son nom, sa description ou ses fichiers
+PROJET_ADOBE = re.compile(r"indesign|illustrator|photoshop|extendscript|after effects|\.jsx\b", re.IGNORECASE)
+
+
 def est_extendscript(chemin: Optional[str], code: str) -> bool:
     """Un .jsx d'Adobe, pas un composant React."""
     if not chemin or not chemin.lower().endswith((".jsx", ".jsxinc")):
