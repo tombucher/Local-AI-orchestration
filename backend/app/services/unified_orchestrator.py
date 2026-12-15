@@ -44,7 +44,7 @@ from app.services.task_progress import clear_progress, set_progress, task_finish
 from app.services.project_documents import build_document_context
 from app.services import boite_projets
 from app.services.project_state import ACTIVE_STATUSES
-from app.services.livrables import parser_requetes, prompt_requetes, prompt_synthese
+from app.services.livrables import date_du_jour, parser_requetes, prompt_requetes, prompt_synthese
 from app.services.task_chain import brief_without_checklist, build_upstream_context, checklist_items
 from app.services.visual_scoring import score_images_with_vision, titre_illisible
 
@@ -1025,15 +1025,18 @@ RULES:
 
     async def _fichiers_du_projet(self, task: Task, project: Project, avec_code: bool = True,
                                   deja: Optional[List[str]] = None) -> str:
-        """La boîte Projets : les fichiers du projet, notés au journal (13/12)."""
+        """La boîte Projets : les fichiers du projet, notés au journal (13/12),
+        précédés de la date du jour (15/12) — ce bloc arrive dans toutes les tâches
+        qui lisent le dossier (rédaction, recherche, administratif, code)."""
+        aujourd_hui = date_du_jour()
         try:
             texte, lus = await boite_projets.fichiers_pour_une_tache(self.db, task, project, avec_code=avec_code,
                                                                      deja=deja or [])
         except Exception as e:  # lire le dossier ne doit jamais faire échouer la tâche
             logger.warning(f"📦 Task {task.id}: fichiers du projet illisibles : {e}")
-            return ""
+            return aujourd_hui
         boite_projets.noter(project, f"la tâche « {task.title[:60]} »", "a lu", lus)
-        return texte
+        return "\n\n".join(p for p in (aujourd_hui, texte) if p)
 
     async def _handle_document_writing(self, task: Task) -> None:
         """Gère la rédaction de documents"""

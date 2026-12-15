@@ -11,7 +11,29 @@ Ce module rassemble les prompts des livrables texte (documents, recherches)
 pour qu'ils soient lisibles, testables et cohérents entre eux.
 """
 
+from datetime import datetime, timezone
 from typing import Iterable, List, Optional, Sequence
+from zoneinfo import ZoneInfo
+
+_PARIS = ZoneInfo("Europe/Paris")
+_JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+         "septembre", "octobre", "novembre", "décembre"]
+
+
+def date_du_jour(now: Optional[datetime] = None) -> str:
+    """La date du jour pour le modèle d'une tâche (15/12 : sans elle, une consigne
+    « AG du 26 décembre 2025 » écrite en 2026 lui faisait lire les notes de Tom
+    sur 2026 comme portant sur 2025)."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    ici = now.astimezone(_PARIS)
+    return (f"## Aujourd'hui\nNous sommes le {_JOURS[ici.weekday()]} {ici.day} "
+            f"{_MOIS[ici.month - 1]} {ici.year}. Situe chaque date, chaque année et chaque "
+            "exercice par rapport à aujourd'hui : ce qui est passé, ce qui est en cours, ce qui "
+            "est à venir. Si une date de la consigne ne colle pas (une échéance déjà passée, une "
+            "année qui semble fausse), dis-le en une phrase.")
 
 REGLES_LIVRABLE = """## Règles
 - Ce texte sera utilisé tel quel par l'auteur du projet : il doit être prêt à servir.
