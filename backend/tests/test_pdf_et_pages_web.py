@@ -121,6 +121,9 @@ async def test_la_tache_lit_les_pdf_et_dit_que_le_rapport_est_deja_la(db_session
     await db_session.commit()
     texte, lus = await boite.fichiers_pour_une_tache(db_session, tache, projet)
     assert "DÉJÀ LÀ" in texte and "`Production/documents/rapport activites 2025.pdf`" in texte
+    # 15/12 : « reprends-le, mets-le au format demandé » lui faisait recopier le rapport
+    assert "NE LE RÉÉCRIS PAS" in texte and "ce qui manque vraiment" in texte
+    assert "mets-le au format" not in texte
     assert "Karine Bonneval" in texte and "29 647" in texte          # les deux PDF sont lus
     assert texte.index("Karine Bonneval") < texte.index("29 647")   # celui qui est déjà là d'abord
     assert "Production/documents/rapport activites 2025.pdf" in lus

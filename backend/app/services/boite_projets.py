@@ -260,13 +260,25 @@ def deja_la(demande: str, deposes: Sequence[Tuple[str, str]]) -> List[str]:
 def note_deja_la(noms: Sequence[str]) -> str:
     if not noms:
         return ""
+    # 15/12 : « travaille à partir de ce qu'il a déjà, mets-le au format demandé »
+    # lui a fait recopier tout le rapport d'activité 2025 déposé en PDF — Tom :
+    # « il ne s'est pas rendu compte que le compte rendu 2025 existait déjà ».
+    un = len(noms) == 1
     liste = ", ".join(f"`{n}`" for n in noms)
     return (f"ATTENTION — DÉJÀ LÀ : Tom a déjà déposé {liste} dans le dossier du projet, et "
-            f"{'il semble' if len(noms) == 1 else 'ils semblent'} correspondre à ce qu'il demande "
-            f"({'son' if len(noms) == 1 else 'leur'} contenu est plus bas). Commence ta réponse en le lui "
-            "disant en une phrase, avec le nom du fichier. Puis travaille À PARTIR de ce qu'il a déjà "
-            "(reprends-le, mets-le au format "
-            "demandé, complète ce qui manque) au lieu de repartir de zéro ou de rendre un canevas vide.")
+            f"{'il semble' if un else 'ils semblent'} correspondre à ce qu'il demande "
+            f"({'son' if un else 'leur'} contenu est plus bas ; un PDF déposé est en général la version "
+            "finie, mise en page). La demande a pu être écrite avant qu'il le dépose : le canevas ou la "
+            "trame demandés alors n'ont plus lieu d'être. Donc :\n"
+            "1. Commence ta réponse en le lui disant, une phrase par fichier, avec son nom : ce document est "
+            "déjà fait.\n"
+            f"2. NE {'LE' if un else 'LES'} RÉÉCRIS PAS et ne {'le' if un else 'les'} recopie pas : ni "
+            "canevas, ni trame, ni nouvelle version. Seule exception : sa demande ou ses remarques disent "
+            "en toutes lettres de le refaire, de le corriger ou de le mettre à jour — pars alors de ce "
+            "fichier et dis ce que tu as changé.\n"
+            "3. Consacre ta réponse à ce qui manque vraiment : reprends un par un les points demandés (ou "
+            "l'ordre du jour), dis pour chacun s'il est déjà couvert et par quel fichier, et ne produis "
+            "que ce qui ne l'est pas.")
 
 
 def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
