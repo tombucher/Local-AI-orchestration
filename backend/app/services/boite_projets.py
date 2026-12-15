@@ -12,6 +12,7 @@ Les garde-fous ne dépendent pas du modèle :
   affiché dans son onglet Production.
 """
 
+import json
 import logging
 import re
 import unicodedata
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.project import Project, ProjectStatus
 from app.services import project_folders as pf
+from app.services.pages_web import lire_les_pages
 from app.services.project_export import collect_project_files
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,11 @@ LIGNES_DE_CODE = 60       # d'un fichier de code : l'en-tête, où sont l'usage 
 MAX_LUS_SUR_DISQUE = 40
 MAX_TAILLE_LUE = 200 * 1024
 TEXTES = {".md", ".txt", ".markdown", ".csv", ".json", ".jsx", ".js", ".ts", ".py", ".html", ".css", ".yml", ".yaml"}
-DOCUMENTS = {".md", ".txt", ".markdown"}
+DOCUMENTS = {".md", ".txt", ".markdown", ".pdf"}
+PDF = ".pdf"
+MAX_TAILLE_PDF = 30 * 1024 * 1024
+MAX_PAGES_PDF = 80
+PAR_FICHIER_DEJA_LA = 20000   # un document déposé qui semble être celui demandé : lu plus longuement
 MAX_JOURNAL = 40
 # Un fichier que la tâche nomme est donné en entier. 40 000 coupait le script de
 # Tom (41 Ko, 1 162 lignes ; ~49 Ko numéroté) à la ligne 980 : la tâche en a conclu
@@ -126,18 +132,141 @@ async def ou_trouver(db: AsyncSession, projet: Project, task_id: int) -> Optiona
     return f"projet « {projet.name} », onglet Production"
 
 
+def _ecrits_par_l_outil(dossier: Path) -> set:
+    """Les fichiers de Production/ que l'outil a écrits (son manifeste)."""
+    try:
+        return set(json.loads((dossier / pf.SORTIES / pf.MANIFESTE).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
 def _fichiers_sur_le_disque(dossier: Path) -> List[Path]:
-    """Ce qu'il a lui-même mis dans le dossier du projet (Production/ vient de l'outil)."""
+    """Ce qu'il a lui-même mis dans le dossier du projet. Production/ vient surtout
+    de l'outil, mais il y dépose aussi ses documents (15/12 : les PDF de l'AG dans
+    Production/documents, jamais lus) : on y prend ce que l'outil n'a pas écrit,
+    hors archives/."""
     trouves = []
+    outil = _ecrits_par_l_outil(dossier)
     for chemin in sorted(dossier.rglob("*")):
         rel = chemin.relative_to(dossier)
-        if any(part.startswith(".") or part == pf.SORTIES for part in rel.parts):
+        if any(part.startswith(".") for part in rel.parts):
             continue
+        if rel.parts[0] == pf.SORTIES:
+            dans_sorties = Path(*rel.parts[1:]).as_posix() if len(rel.parts) > 1 else ""
+            if not dans_sorties or dans_sorties in outil or dans_sorties.split("/")[0] == pf.ARCHIVES:
+                continue
         if chemin.is_file():
             trouves.append(chemin)
         if len(trouves) >= MAX_LUS_SUR_DISQUE:
             break
     return trouves
+
+
+_PDF_LUS: dict = {}
+# Les ligatures « ti » mal codées de certains PDF (« prestaOons », « ma4ères », 15/12)
+_LIGATURE_TI = re.compile(r"(?<=[a-zàâçéèêëîïôûù])[O4](?=[a-zàâçéèêëîïôûù])")
+
+
+def texte_d_un_pdf(chemin: Path) -> Optional[str]:
+    """Le texte d'un PDF (mis en cache tant que le fichier ne change pas). None si
+    illisible ou sans texte (un scan)."""
+    try:
+        etat = chemin.stat()
+    except OSError:
+        return None
+    cle = (str(chemin), etat.st_mtime, etat.st_size)
+    if cle in _PDF_LUS:
+        return _PDF_LUS[cle]
+    texte = None
+    if etat.st_size <= MAX_TAILLE_PDF:
+        try:
+            import pypdf
+            logging.getLogger("pypdf").setLevel(logging.ERROR)
+            lecteur = pypdf.PdfReader(str(chemin))
+            pages = [(p.extract_text() or "") for p in lecteur.pages[:MAX_PAGES_PDF]]
+            brut = unicodedata.normalize("NFKC", "\n".join(pages))
+            brut = _LIGATURE_TI.sub("ti", brut)
+            brut = re.sub(r"[ \t]+", " ", brut)
+            brut = re.sub(r"\n\s*\n+", "\n\n", brut).strip()
+            if len(brut) >= 20:   # en dessous : un scan, sans texte
+                texte = brut
+                if len(lecteur.pages) > MAX_PAGES_PDF:
+                    texte += f"\n[… {len(lecteur.pages) - MAX_PAGES_PDF} pages de plus non lues]"
+        except Exception as e:   # PDF abîmé, chiffré…
+            logger.warning(f"📦 PDF illisible {chemin.name} : {str(e)[:120]}")
+    _PDF_LUS[cle] = texte
+    return texte
+
+
+def lire_fichier(chemin: Path) -> Optional[str]:
+    """Le texte d'un fichier déposé : texte brut, ou texte d'un PDF."""
+    suffixe = chemin.suffix.lower()
+    if suffixe == PDF:
+        return texte_d_un_pdf(chemin)
+    if suffixe in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
+        try:
+            return chemin.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            logger.warning(f"📦 {chemin} illisible : {e}")
+    return None
+
+
+def _cles(texte: str) -> List[str]:
+    """Les mots qui comptent, années courtes comprises (« Budget prévisionnel 26 »)."""
+    return [m for m in re.findall(r"[a-z0-9]+", _sans_accents(texte))
+            if (m.isdigit() and len(m) >= 2) or (len(m) >= 4 and m not in VIDES)]
+
+
+def _meme_mot(m: str, contenu: set) -> bool:
+    if m.isdigit():   # « 25 » = « 2025 »
+        return any(c.isdigit() and (c == m or (len(m) == 2 and len(c) == 4 and c.endswith(m))
+                                    or (len(c) == 2 and len(m) == 4 and m.endswith(c))) for c in contenu)
+    return m in contenu or (len(m) >= 6 and any(c.startswith(m[:6]) for c in contenu if len(c) >= 6))
+
+
+_MORCEAUX = re.compile(r"[.;:!?\n—–()\[\]*]|,\s|\s-\s")
+# « en calquant la structure du rapport d'activité 2024 existant » : une source, pas la demande
+_SOURCE = re.compile(r"\b(existante?s?|exemples?|modeles?|calqu\w*|inspir\w*|a partir|base sur|"
+                     r"comme reference|precedente?s?|ancienne?s?)\b")
+
+
+def semble_etre(demande: str, nom: str) -> bool:
+    """Le fichier déposé porte le nom de ce qui est demandé (« rapport activites
+    2025.pdf » quand on demande le rapport d'activité 2025). Morceau de phrase par
+    morceau de phrase : ses années y sont toutes, ses autres mots aussi (un seul
+    peut manquer s'il en a trois ou plus : « Budget prévisionnel 26 Composer »), et
+    le morceau ne le présente pas comme une source (« existant », « modèle »…)."""
+    cles = _cles(Path(nom.split(" (")[0]).stem)
+    if len(cles) < 2:
+        return False
+    annees = [m for m in cles if m.isdigit()]
+    mots = [m for m in cles if not m.isdigit()]
+    for morceau in _MORCEAUX.split(demande or ""):
+        if _SOURCE.search(_sans_accents(morceau)):
+            continue
+        contenu = set(_cles(morceau))
+        manquants = sum(1 for m in mots if not _meme_mot(m, contenu))
+        if all(_meme_mot(a, contenu) for a in annees) and manquants <= (1 if len(cles) >= 3 else 0) \
+                and len(cles) - manquants >= 2:
+            return True
+    return False
+
+
+def deja_la(demande: str, deposes: Sequence[Tuple[str, str]]) -> List[str]:
+    """Les documents qu'il a déjà déposés et qui semblent être ce qu'il demande."""
+    return [n.split(" (")[0] for n, _ in deposes if _est_document(n) and semble_etre(demande, n)]
+
+
+def note_deja_la(noms: Sequence[str]) -> str:
+    if not noms:
+        return ""
+    liste = ", ".join(f"`{n}`" for n in noms)
+    return (f"ATTENTION — DÉJÀ LÀ : Tom a déjà déposé {liste} dans le dossier du projet, et "
+            f"{'il semble' if len(noms) == 1 else 'ils semblent'} correspondre à ce qu'il demande "
+            f"({'son' if len(noms) == 1 else 'leur'} contenu est plus bas). Commence ta réponse en le lui "
+            "disant en une phrase, avec le nom du fichier. Puis travaille À PARTIR de ce qu'il a déjà "
+            "(reprends-le, mets-le au format "
+            "demandé, complète ce qui manque) au lieu de repartir de zéro ou de rendre un canevas vide.")
 
 
 def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
@@ -148,25 +277,27 @@ def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
         return liste, textes
     for chemin in _fichiers_sur_le_disque(dossier):
         rel = chemin.relative_to(dossier).as_posix()
-        liste.append(f"- {rel} ({_taille(chemin.stat().st_size)})")
-        if chemin.suffix.lower() in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
-            try:
-                textes.append((f"{rel} (sur son Mac)", chemin.read_text(encoding="utf-8", errors="replace")))
-            except OSError as e:
-                logger.warning(f"📦 {chemin} illisible : {e}")
+        texte = lire_fichier(chemin)
+        illisible = " — PDF sans texte lisible (un scan ?)" if chemin.suffix.lower() == PDF and texte is None else ""
+        liste.append(f"- {rel} ({_taille(chemin.stat().st_size)}){illisible}")
+        if texte is not None:
+            textes.append((f"{rel} (sur son Mac)", texte))
     return liste, textes
 
 
 def _est_document(nom: str) -> bool:
-    return Path(nom.split(" ")[0]).suffix.lower() in DOCUMENTS
+    # « rapport activites 2025.pdf (sur son Mac) » : le nom peut contenir des espaces
+    return Path(nom.split(" (")[0]).suffix.lower() in DOCUMENTS
 
 
-def _remplir(ordre: List[Tuple[str, str]], budget: int) -> Tuple[List[str], List[str]]:
-    lus, contenus, reste = [], [], budget
+def _remplir(ordre: List[Tuple[str, str]], budget: int,
+             longs: Iterable[str] = ()) -> Tuple[List[str], List[str]]:
+    lus, contenus, reste, longs = [], [], budget, set(longs)
     for nom, texte in ordre:
         if reste < 400:
             break
-        extrait = _coupe(texte, min(PAR_FICHIER, reste))
+        long = nom.split(" (")[0] in longs
+        extrait = _coupe(texte, PAR_FICHIER_DEJA_LA if long else min(PAR_FICHIER, reste))
         contenus.append(f"=== {nom} ===\n{extrait}")
         lus.append(nom.split(" (")[0])
         reste -= len(extrait)
@@ -235,11 +366,19 @@ async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGE
     ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
                "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code
               if f.path not in noms_cites]
-    lus, contenus = _remplir(ordre, max(budget, 4000))
+    presents = deja_la(question, a_lire) if question else []
+    if presents:
+        ordre = ([nt for nt in ordre if nt[0].split(" (")[0] in presents]
+                 + [nt for nt in ordre if nt[0].split(" (")[0] not in presents])
+        lignes.append("\n" + note_deja_la(presents))
+    lus, contenus = _remplir(ordre, max(budget, 4000), presents)
     if contenus:
         lignes.append("\nCONTENU DES FICHIERS :")
         lignes += contenus
-    return "\n".join(lignes), lus_cites + lus
+    pages, lues = await lire_les_pages(question)
+    if pages:
+        lignes.append("\n" + pages)
+    return "\n".join(lignes), lus_cites + lus + lues
 
 
 # « Ligne : 1066 », « ligne 285 », « lignes 249 à 306 », « l.652 »
@@ -298,7 +437,7 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
     exclues = set(await _dependency_ids(db, task.id)) | {task.id}
     produits = await collect_project_files(db, projet)
     _, deposes = _deposes(projet)
-    objet = " ".join(filter(None, (task.title, task.description, task.llm_prompt)))
+    objet = " ".join(filter(None, (task.title, task.description, task.llm_prompt, task.user_notes)))
     documents = [(f.path, f.content) for f in produits.documents
                  if f.task_id not in exclues and (avec_code or f.kind != "veille")]
     documents += [(n, t) for n, t in deposes if _est_document(n)]
@@ -330,16 +469,24 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
         entiers.append(entete + "\n" + corps)
         lus_cites.append(nom.split(" (")[0])
     ordre = [(n, t) for n, t in ordre if n.split(" (")[0] not in noms_cites]
-    lus, contenus = _remplir(ordre, budget)
+    # 15/12 : « écris le rapport d'activité 2025 » alors qu'il l'a déposé — le dire,
+    # et le lire en premier, plus longuement
+    presents = [n for n in deja_la(objet, deposes) if n not in noms_cites]
+    if presents:
+        ordre = ([nt for nt in ordre if nt[0].split(" (")[0] in presents]
+                 + [nt for nt in ordre if nt[0].split(" (")[0] not in presents])
+    lus, contenus = _remplir(ordre, budget + PAR_FICHIER_DEJA_LA * len(presents), presents)
     contenus, lus = entiers + contenus, lus_cites + lus
+    pages, lues = await lire_les_pages(objet)
     if not contenus:
-        return "", []
-    return ("## Les fichiers du projet\n"
-            "Ce que les autres tâches ont produit et ce qu'il a déposé dans le dossier du projet. "
+        return pages, lues
+    return (((pages + "\n\n") if pages else "") + "## Les fichiers du projet\n"
+            + (note_deja_la(presents) + "\n\n" if presents else "")
+            + "Ce que les autres tâches ont produit et ce qu'il a déposé dans le dossier du projet. "
             "Ils font foi pour ce qui est déjà décidé (règles, noms, structure, choix techniques) : "
             "reste cohérent avec eux. Un fichier que ta tâche nomme est donné en entier : c'est sa "
             "version actuelle, travaille sur son contenu exact, ne dis jamais qu'il te manque.\n\n"
-            + "\n\n".join(contenus)), lus
+            + "\n\n".join(contenus)), lus + lues
 
 
 # ------------------------------------------------------------------- journal --

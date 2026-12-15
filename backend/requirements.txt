@@ -16,6 +16,7 @@ apscheduler==3.10.4
 loguru==0.7.2
 aiohttp==3.9.1
 beautifulsoup4>=4.13.0
+pypdf==5.9.0
 feedparser==6.0.10
 lxml==4.9.3
 duckduckgo-search==6.3.7

@@ -375,7 +375,7 @@ COMMENT FAIRE
 - message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation.{consigne_dossier}"""
 
 
-async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssistant) -> List[Tuple[str, str, Project]]:
+async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssistant) -> List[Tuple[str, str, Optional[Project]]]:
     """Le dossier du projet dont il parle (« où sont les fichiers du projet de
     micro typographie ? », 13/12) : son dernier message d'abord, sinon les deux
     d'avant (« et le deuxième fichier ? » parle encore du même projet)."""
@@ -392,6 +392,12 @@ async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssis
         texte, lus = await boite.lire_le_dossier(db, projet, boite.BUDGET // len(evoques), question)
         boite.noter(projet, "le café", "a lu", lus)
         dossiers.append((projet.name, texte, projet))
+    if not dossiers and paroles:
+        # Une page citée sans projet nommé (« va voir là : https://… », 15/12)
+        from app.services.pages_web import lire_les_pages
+        pages, _ = await lire_les_pages(paroles[-1])
+        if pages:
+            dossiers.append(("les pages web qu'il cite", pages, None))
     return dossiers
 
 

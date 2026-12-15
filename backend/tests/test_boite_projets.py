@@ -86,6 +86,7 @@ async def test_sur_le_mac_on_lit_aussi_ce_qu_il_a_depose(client, auth_headers, d
     (dossier / "notes.txt").write_text("Penser aux guillemets « » avec espaces fines.", encoding="utf-8")
     (dossier / ".cache").write_text("secret", encoding="utf-8")
     (dossier / "Production" / "vieux.jsx").write_text("ancien", encoding="utf-8")
+    (dossier / "Production" / ".orchestrateur.json").write_text('{"vieux.jsx": "x"}', encoding="utf-8")  # écrit par l'outil
 
     pid = (await client.post("/api/v1/projects/", json={"name": "Microtypo", "type": "personal"},
                              headers=auth_headers)).json()["id"]
