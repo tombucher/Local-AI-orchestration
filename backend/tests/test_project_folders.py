@@ -494,3 +494,50 @@ async def test_un_document_renumerote_ne_laisse_pas_de_doublon(db_session, moi, 
     assert rapport.archived                                    # l'ancien est rangé, pas perdu
     archives = list((mac / "Projets" / "Tickets" / "Production" / pf.ARCHIVES / "documents").iterdir())
     assert len(archives) == 1 and "La note." in archives[0].read_text(encoding="utf-8")
+
+
+# 15/12 : le README d'un zip exporté par l'outil, décompressé dans un espace, faisait
+# échouer chaque passage (« ## Documents et veilles » lue comme une veille, sa liste
+# de fichiers trop longue pour veille_topics.description, String(500)).
+_LISTE_LONGUE = "\n".join(
+    f"- `documents/{i:02d}-règles-de-microtypographie-française-partie-{i}.md` — "
+    f"Référentiel des règles de microtypographie française, partie {i}" for i in range(1, 10))
+
+README_EXPORT = f"""# Script microtypographie française InDesign
+
+Script ExtendScript pour InDesign.
+
+Exporté le 13/12/2026 à 21:59 UTC depuis l'Orchestrateur IA.
+
+## Code
+
+- `microtypographie-fr.jsx` — Régénérer le script complet
+
+## Documents et veilles
+
+{_LISTE_LONGUE}
+"""
+
+
+@pytest.mark.asyncio
+async def test_readme_d_un_export_n_est_pas_une_fiche(db_session, moi, mac):
+    assert len(_LISTE_LONGUE) > 500
+    _ecrire(mac, "Éditions/script-microtypographie-française-indesi", "README.md", README_EXPORT)
+    rapport = await pf.sync_user(db_session, moi)
+    assert rapport.created == [] and any("ignoré" in w for w in rapport.warnings)
+    assert (await db_session.execute(select(Project))).scalars().all() == []
+    assert (await db_session.execute(select(VeilleTopic))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_veille_a_longue_description_coupee_a_la_colonne(db_session, moi, mac):
+    _ecrire(mac, "Typo", "Typo.md",
+            "# Typo\n\n## Veille typographie\nmots-clés: microtypographie\n" + _LISTE_LONGUE + "\n")
+    rapport = await pf.sync_user(db_session, moi)
+    assert rapport.created == ["Typo"] and rapport.warnings == []
+    sujet = (await db_session.execute(select(VeilleTopic))).scalars().one()
+    assert len(sujet.description) <= 500 and sujet.description.endswith("…")
+    assert sujet.description.startswith("- `documents/01-")
+    # La tâche garde sa description entière
+    projet_id = (await db_session.execute(select(Project.id))).scalar_one()
+    assert len((await _taches(db_session, projet_id))["Veille typographie"].description) > 500

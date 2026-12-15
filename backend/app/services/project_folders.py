@@ -189,6 +189,28 @@ def _empreinte(texte: str) -> str:
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()
 
 
+# Le README que l'outil met dans le zip d'un projet (project_export._readme).
+# Décompressé dans le dossier de projets, il était relu comme une fiche : ses
+# « ## Code », « ## Documents et veilles »… devenaient des tâches (15/12).
+_SIGNATURE_EXPORT = re.compile(
+    r"^Exporté le \d{2}/\d{2}/\d{4} à \d{2}:\d{2} UTC depuis l'Orchestrateur IA\.$", re.M)
+
+
+def est_export_de_l_outil(texte: str) -> bool:
+    return bool(_SIGNATURE_EXPORT.search(texte))
+
+
+def _couper(texte: Optional[str], limite: int) -> Optional[str]:
+    """Texte ramené à la taille de sa colonne, coupé sur un mot et marqué « … »."""
+    if not texte or len(texte) <= limite:
+        return texte or None
+    coupe = texte[:limite - 1]
+    espace = coupe.rfind(" ")
+    if espace > limite // 2:
+        coupe = coupe[:espace]
+    return coupe.rstrip() + "…"
+
+
 def _ecrire_atomique(chemin: Path, contenu: str) -> None:
     """Écrit sans jamais laisser un fichier à moitié écrit (éditeur ouvert, iCloud…)."""
     chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -361,8 +383,11 @@ async def _lier_veille(db: AsyncSession, project_id: int, tache: Task, metadata:
     except ValueError:
         scope = VeilleScope.NEWS
     frequence = metadata.get("frequency", "once")
+    # description : String(500), la description d'une tâche n'a pas de limite
     topic = VeilleTopic(project_id=project_id, name=tache.title, scope=scope,
-                        description=tache.description, keywords=metadata.get("keywords", []),
+                        description=_couper(tache.description,
+                                            VeilleTopic.__table__.c.description.type.length),
+                        keywords=metadata.get("keywords", []),
                         excluded_keywords=[], scan_frequency=frequence, enabled=True)
     # Pas de date de passage : la récurrence démarre après la première
     # exécution, que l'utilisateur lance lui-même
@@ -551,6 +576,10 @@ async def sync_user(db: AsyncSession, user_id: int) -> SyncReport:
                 report.warnings.append(f"{rel} : fiche trop volumineuse, ignorée.")
                 continue
             texte = fiche.read_text(encoding="utf-8", errors="replace")
+            if est_export_de_l_outil(texte):
+                report.warnings.append(
+                    f"{rel} : README d'un zip exporté par l'outil, pas une fiche de projet — ignoré.")
+                continue
             empreinte = _empreinte(texte)
             projet = (await db.execute(select(Project).where(
                 Project.user_id == user_id, Project.source_path == rel))).scalars().first()

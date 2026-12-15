@@ -1,6 +1,6 @@
 # 🚀 Orchestrateur IA — état du projet
 
-**Dernière mise à jour : 14 décembre 2026**
+**Dernière mise à jour : 15 décembre 2026**
 
 ## 📝 Ce que fait l'outil
 
@@ -31,6 +31,7 @@ Tom a annulé 636-643 (gardé 635, qui régénère tout le script). 635 a tourn�
 - Même chose dans la conversation du café (« Ta journée », page Assistant et fenêtre Atelier) : `POST /assistant/revenir` {index, at} → `assistant_conversation.revenir`. Le fil est coupé à ce message de Tom, et ce que les tours effacés avaient décidé est défait : propositions/actions nées des réponses effacées supprimées (sauf travail lancé ou bilan fait), réponses données depuis remises à « en attente », « (dit à l'assistant) … » retiré des notes d'une tâche à reprendre ; `at` sert de garde-fou (409 si le fil a bougé). Tests `test_revenir_dans_le_cafe.py` ; vérifié dans le navigateur (compte jetable, modèle réel).
 
 - 15/12, AG de Composer (tâche 1824, projet Administratif 163) : deux passages, deux canevas vides. Causes : l'outil ne lisait ni les PDF ni `Production/` (où Tom avait déposé ses 5 PDF), et aucune tâche ne pouvait ouvrir la page citée (lamaisoncomposer.fr/programmation). Désormais : `boite_projets.lire_fichier` lit le texte des PDF (pypdf, ajouté à requirements.txt ; cache par chemin/date/taille ; ligatures « ti » mal codées réparées ; un scan est signalé « sans texte lisible ») ; `_fichiers_sur_le_disque` lit dans `Production/` ce que l'outil n'a pas écrit (son manifeste), hors `archives/` ; `pages_web.lire_les_pages` lit jusqu'à 3 pages citées (garde-fou de la veille) pour les tâches, la discussion et le café (même sans projet nommé). Et « déjà là » : `semble_etre` / `note_deja_la` — un document déposé dont le nom correspond à ce qui est demandé (morceau de phrase par morceau, en écartant les sources « existant », « modèle », « en s'inspirant ») est signalé au modèle, lu en premier et plus longuement (20 000 car.) ; il doit le dire à Tom en une phrase et travailler à partir de lui. Sur 1824 : `rapport activites 2025.pdf` et `Budget prévisionnel 26 Composer.pdf` signalés, pas le rapport financier 2024. Tests `test_pdf_et_pages_web.py`.
+- 15/12, synchro des dossiers en échec toutes les 30 s sur `Éditions Composer/script-microtypographie-française-indesi/README.md` : c'est le README d'un zip exporté par l'outil, décompressé là ; sa section « ## Documents et veilles » était lue comme une veille et sa liste de fichiers (> 500 car.) ne tenait pas dans `veille_topics.description` (String(500)). `sync_user` ignore désormais ce README (`est_export_de_l_outil`, signalé dans le rapport) et `_lier_veille` coupe la description du sujet de veille à la taille de sa colonne (`_couper`, sur un mot, « … ») ; la tâche garde sa description entière. Pas de migration. Tests `test_readme_d_un_export_n_est_pas_une_fiche`, `test_veille_a_longue_description_coupee_a_la_colonne` ; suite complète : 478 passent.
 
 ## 🗓 13 décembre 2026 (suite) — tout lit tout ; une correction = une tâche
 
