@@ -8,13 +8,15 @@ va dans « ce qui manque », et la question la plus utile sert à le combler.
 
 Sources : le carnet du projet (`build_project_memory`), ses tâches ouvertes, sa
 fiche .md et les fichiers de son dossier modifiés récemment. Leur empreinte dit
-quand le résumé est à refaire.
+quand le résumé est à refaire. Refait seulement quand le projet change (voir
+« À la modification ») : plus de passage sur tous les projets toutes les 15 min.
 """
 
 import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -23,11 +25,13 @@ from typing import Dict, List, Literal, Optional, Set
 
 from ollama import Client
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.project import Project, ProjectStatus
+from app.models.project_document import ProjectDocument
 from app.models.project_summary import ProjectSummary
 from app.models.task import Task, TaskStatus, task_dependencies
 from app.models.user_settings import UserSettings
@@ -110,18 +114,20 @@ def fichiers_recents(dossier: Path, exclus: Set[Path]) -> List[str]:
     """
     from app.services.project_folders import SORTIES
     trouves = []
-    base_profondeur = len(dossier.parts)
-    for chemin in dossier.rglob("*"):
-        relatif = chemin.relative_to(dossier).parts
-        if (len(chemin.parts) - base_profondeur > PROFONDEUR_DOSSIER
-                or any(p.startswith(".") for p in relatif) or (relatif and relatif[0] == SORTIES)):
-            continue
-        if not chemin.is_file() or chemin in exclus:
-            continue
-        try:
-            trouves.append((chemin.stat().st_mtime, "/".join(relatif)))
-        except OSError:
-            continue
+    # os.walk sans descendre dans Production/ ni les dossiers cachés : la synchro
+    # appelle ceci toutes les 30 s pour chaque projet (voir noter_dossier)
+    for racine, dossiers, fichiers in os.walk(dossier):
+        rel = Path(racine).relative_to(dossier).parts
+        dossiers[:] = [d for d in dossiers if not d.startswith(".")
+                       and not (not rel and d == SORTIES) and len(rel) + 1 < PROFONDEUR_DOSSIER]
+        for nom in fichiers:
+            chemin = Path(racine) / nom
+            if nom.startswith(".") or chemin in exclus or not chemin.is_file():
+                continue
+            try:
+                trouves.append((chemin.stat().st_mtime, "/".join(rel + (nom,))))
+            except OSError:
+                continue
     trouves.sort(reverse=True)
     return [f"{nom} — modifié le {datetime.fromtimestamp(t):%d/%m/%Y}"
             for t, nom in trouves[:MAX_FICHIERS_RECENTS]]
@@ -152,6 +158,7 @@ async def sources_du_projet(db: AsyncSession, project: Project) -> str:
             select(task_dependencies.c.task_id, task_dependencies.c.depends_on_id, Task.status)
             .join(Task, Task.id == task_dependencies.c.depends_on_id)
             .where(task_dependencies.c.task_id.in_(ids))
+            .order_by(task_dependencies.c.task_id, task_dependencies.c.depends_on_id)
         )).all():
             if dep_statut not in ETATS_FERMES:
                 bloquantes.setdefault(tache_id, []).append(dep_id)
@@ -347,22 +354,158 @@ async def projets_a_resumer(db: AsyncSession, user_id: Optional[int] = None) -> 
     return sorted((p for p in projets if not a_attendre(p)), key=ordre)
 
 
-async def rafraichir_ce_qui_a_change(db: AsyncSession, budget_s: int = 600) -> int:
-    """Travail de fond : un projet après l'autre, tant que la machine est libre
-    et que le budget de temps de ce passage n'est pas épuisé."""
+# ------------------------------------------------------- à la modification --
+# 15/12, Tom : « l'outil analyse toutes les 15 min tous les projets, ça va pas du
+# tout ». Un résumé n'est plus refait que quand son projet change : création,
+# tâche ajoutée, modifiée ou terminée, document ajouté, fiche ou fichiers du
+# dossier modifiés. Les enregistrements en base signalent les projets touchés ;
+# on attend que ça se calme (une analyse crée dix tâches d'un coup) et qu'aucune
+# génération ne tourne, puis l'empreinte dit s'il faut vraiment appeler le modèle.
+
+DELAI_CALME_S = 90
+_a_refaire: Dict[int, float] = {}          # projet → dernier changement (monotonic)
+_dossiers: Dict[int, List[str]] = {}        # projet → fichiers récents vus par la synchro
+_boucle: Optional[asyncio.Task] = None
+_reveil: Optional[asyncio.Event] = None
+_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def marquer(*project_ids: Optional[int]) -> None:
+    """Ces projets ont changé : leur résumé sera revu. Sans effet tant que
+    `demarrer` n'a pas été appelé (tests, scripts)."""
+    if _loop is None or _reveil is None or _loop.is_closed():
+        return
+    ids = [pid for pid in project_ids if pid]
+    if not ids:
+        return
+    maintenant = time.monotonic()
+    for pid in ids:
+        _a_refaire[pid] = maintenant
+    _loop.call_soon_threadsafe(_reveil.set)
+
+
+def noter_dossier(project_id: int, recents: List[str]) -> None:
+    """Appelé par la synchro des dossiers : un fichier ajouté ou modifié dans le
+    dossier du projet (hors Production/) est une modification du projet."""
+    avant = _dossiers.get(project_id)
+    _dossiers[project_id] = recents
+    if avant is not None and avant != recents:
+        marquer(project_id)
+
+
+def _projets_touches(session: Session) -> Set[int]:
+    ids: Set[int] = set()
+    for obj in session.new | session.deleted:
+        ids.add(_projet_de(obj))
+    for obj in session.dirty:
+        if session.is_modified(obj, include_collections=False):
+            ids.add(_projet_de(obj))
+    ids.discard(None)
+    return ids
+
+
+def _projet_de(obj) -> Optional[int]:
+    if isinstance(obj, Project):
+        return obj.id
+    if isinstance(obj, (Task, ProjectDocument)):
+        return obj.project_id
+    return None
+
+
+def _apres_ecriture(session: Session, _flush_context) -> None:
+    if _loop is not None:
+        session.info.setdefault("resumes_a_revoir", set()).update(_projets_touches(session))
+
+
+def _apres_commit(session: Session) -> None:
+    ids = session.info.pop("resumes_a_revoir", None)
+    if ids:
+        marquer(*ids)
+
+
+def _apres_annulation(session: Session) -> None:
+    session.info.pop("resumes_a_revoir", None)
+
+
+if not event.contains(Session, "after_flush", _apres_ecriture):
+    event.listen(Session, "after_flush", _apres_ecriture)
+    event.listen(Session, "after_commit", _apres_commit)
+    event.listen(Session, "after_rollback", _apres_annulation)
+
+
+async def revoir(db: AsyncSession, ids: List[int]) -> int:
+    """Revoit le résumé de ces projets ; le modèle n'est appelé que si leurs
+    sources ont changé. S'arrête si une génération démarre (les autres attendent)."""
+    from app.services.cafe import est_projet_du_cafe
     from app.services.occupation import generation_en_cours
 
     faits = 0
-    debut = time.monotonic()
-    for projet in await projets_a_resumer(db):
-        if time.monotonic() - debut > budget_s:
+    for i, pid in enumerate(ids):
+        if await generation_en_cours(db):
+            for reste in ids[i:]:
+                _a_refaire.setdefault(reste, time.monotonic())
             break
-        if en_cours(projet.id):
+        projet = await db.get(Project, pid)
+        if (projet is None or projet.status not in STATUTS_RESUMES
+                or est_projet_du_cafe(projet) or en_cours(pid)):
             continue
-        en_generation = await generation_en_cours(db)
-        if en_generation:
-            logger.info(f"⏸️ Résumés reportés : la tâche {en_generation.id} est en génération")
-            break
         if await rafraichir(db, projet) is not None:
             faits += 1
     return faits
+
+
+async def _projets_sans_resume(db: AsyncSession) -> List[int]:
+    return [p.id for p in await projets_a_resumer(db) if await resume_de(db, p.id) is None]
+
+
+async def _tourner() -> None:
+    from app.core.database import AsyncSessionLocal
+    from app.services.occupation import generation_en_cours
+
+    # Au démarrage : seulement les projets qui n'ont pas encore de résumé
+    try:
+        async with AsyncSessionLocal() as db:
+            marquer(*await _projets_sans_resume(db))
+    except Exception as e:
+        logger.error(f"❌ Résumés de projet (démarrage) : {e}", exc_info=True)
+
+    while True:
+        await _reveil.wait()
+        _reveil.clear()
+        while _a_refaire:
+            reste = DELAI_CALME_S - (time.monotonic() - max(_a_refaire.values()))
+            if reste > 0:
+                await asyncio.sleep(reste)
+                continue
+            try:
+                async with AsyncSessionLocal() as db:
+                    if await generation_en_cours(db):
+                        await asyncio.sleep(DELAI_CALME_S)
+                        continue
+                    ids = sorted(_a_refaire)
+                    _a_refaire.clear()
+                    faits = await revoir(db, ids)
+                if faits:
+                    logger.info(f"📝 {faits} résumé(s) de projet refait(s) après modification")
+            except Exception as e:
+                logger.error(f"❌ Résumés de projet : {e}", exc_info=True)
+                await asyncio.sleep(DELAI_CALME_S)
+
+
+def demarrer() -> None:
+    """Lancé avec le planificateur : les résumés suivent les modifications."""
+    global _boucle, _reveil, _loop
+    if _boucle is not None and not _boucle.done():
+        return
+    _loop = asyncio.get_running_loop()
+    _reveil = asyncio.Event()
+    _boucle = _loop.create_task(_tourner())
+
+
+def arreter() -> None:
+    global _boucle, _loop, _reveil
+    if _boucle is not None:
+        _boucle.cancel()
+    _boucle = _loop = _reveil = None
+    _a_refaire.clear()
+    _dossiers.clear()

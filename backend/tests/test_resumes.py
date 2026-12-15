@@ -206,7 +206,7 @@ async def test_pas_de_resume_pendant_une_generation(client, auth_headers, db_ses
     async def interdit(*args, **kwargs):
         raise AssertionError("résumé lancé pendant une génération")
     monkeypatch.setattr(ps, "rafraichir", interdit)
-    assert await ps.rafraichir_ce_qui_a_change(db_session) == 0
+    assert await ps.revoir(db_session, [projet.id]) == 0
 
 
 # --------------------------------------------------------------------- API --
@@ -267,3 +267,98 @@ async def test_le_projet_d_un_autre_compte_est_introuvable(client, auth_headers)
                           headers={"Authorization": f"Bearer {jeton}"})
     r = await client.post(f"/api/v1/resumes/{r.json()['id']}/refaire", headers=auth_headers)
     assert r.status_code == 404
+
+
+# ------------------------------------------- à la modification (15/12) --
+# Plus de passage sur tous les projets toutes les 15 min : un résumé n'est revu
+# que quand son projet change.
+
+@pytest.fixture
+async def suivi(monkeypatch):
+    """Comme `demarrer`, sans lancer la boucle qui appellerait le modèle."""
+    import asyncio
+    monkeypatch.setattr(ps, "_loop", asyncio.get_running_loop())
+    monkeypatch.setattr(ps, "_reveil", asyncio.Event())
+    ps._a_refaire.clear()
+    ps._dossiers.clear()
+    yield ps._a_refaire
+    ps._a_refaire.clear()
+    ps._dossiers.clear()
+
+
+@pytest.mark.asyncio
+async def test_meme_date_de_creation_meme_ordre(client, auth_headers, db_session):
+    """Des tâches créées ensemble ont la même date : Postgres les rendait dans un
+    ordre changeant, l'empreinte changeait et 2 à 11 résumés étaient refaits pour
+    rien toutes les 15 min."""
+    from datetime import datetime, timezone
+    projet = await _projet(client, auth_headers, db_session)
+    meme = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for titre in ("Alpha", "Bravo", "Charlie"):
+        db_session.add(Task(project_id=projet.id, title=titre, task_type=TaskType.RESEARCH,
+                            status=TaskStatus.CREATED, created_at=meme, task_metadata={}))
+    await db_session.commit()
+    sources = await ps.sources_du_projet(db_session, projet)
+    assert "Chantiers en cours : Charlie ; Bravo ; Alpha" in sources
+    # Une modification d'une tâche (qui déplace sa ligne dans Postgres) ne change rien
+    bravo = (await db_session.execute(select(Task).where(Task.title == "Bravo"))).scalars().one()
+    bravo.user_notes = None
+    bravo.priority = bravo.priority
+    await db_session.commit()
+    assert await ps.sources_du_projet(db_session, projet) == sources
+
+
+@pytest.mark.asyncio
+async def test_une_modification_du_projet_fait_revoir_son_resume(client, auth_headers, db_session, suivi):
+    projet = await _projet(client, auth_headers, db_session)  # création → marqué
+    assert projet.id in suivi
+    suivi.clear()
+
+    db_session.add(Task(project_id=projet.id, title="Maquette", task_type=TaskType.CODE_GENERATION,
+                        status=TaskStatus.CREATED, task_metadata={}))
+    await db_session.commit()
+    assert list(suivi) == [projet.id]
+    suivi.clear()
+
+    # Écrire le résumé lui-même ne compte pas : sinon il se referait sans fin
+    await ps.rafraichir(db_session, projet, client=ClientFactice())
+    assert not suivi
+    # Une écriture annulée non plus
+    projet.description = "Autre chose"
+    await db_session.flush()
+    await db_session.rollback()
+    assert not suivi
+
+
+@pytest.mark.asyncio
+async def test_sans_demarrage_rien_n_est_suivi(client, auth_headers, db_session):
+    ps._a_refaire.clear()
+    await _projet(client, auth_headers, db_session)
+    assert not ps._a_refaire
+
+
+@pytest.mark.asyncio
+async def test_un_fichier_change_dans_le_dossier(suivi):
+    ps.noter_dossier(7, ["notes.md — modifié le 14/12/2026"])   # premier passage : on retient
+    assert not suivi
+    ps.noter_dossier(7, ["notes.md — modifié le 14/12/2026"])
+    assert not suivi
+    ps.noter_dossier(7, ["photo.jpg — modifié le 15/12/2026", "notes.md — modifié le 14/12/2026"])
+    assert list(suivi) == [7]
+
+
+@pytest.mark.asyncio
+async def test_revoir_n_appelle_le_modele_que_si_le_projet_a_change(client, auth_headers, db_session, monkeypatch):
+    from app.models.project import ProjectStatus
+    projet = await _projet(client, auth_headers, db_session, status=ProjectStatus.ACTIVE)
+    faux = ClientFactice()
+    appels = []
+    vrai = ps.rafraichir
+
+    async def rafraichir(db, p, force=False, client=None):
+        appels.append(p.id)
+        return await vrai(db, p, client=faux)
+    monkeypatch.setattr(ps, "rafraichir", rafraichir)
+    assert await ps.revoir(db_session, [projet.id, 999999]) == 1   # projet supprimé : ignoré
+    assert await ps.revoir(db_session, [projet.id]) == 0           # rien n'a changé
+    assert len(faux.appels) == 1 and appels == [projet.id, projet.id]

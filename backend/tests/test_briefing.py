@@ -30,6 +30,8 @@ async def test_briefing_rattrape_au_reveil_et_a_l_heure_locale():
         assert str(job.trigger.timezone) == briefing.settings.TIMEZONE
     finally:
         sched.scheduler.shutdown(wait=False)
+        from app.services import project_summary
+        project_summary.arreter()
 
 
 @pytest.mark.asyncio

@@ -599,6 +599,9 @@ async def sync_user(db: AsyncSession, user_id: int) -> SyncReport:
             await _cocher_les_terminees(db, projet, fiche, report)
             await _exporter(db, projet, fiche.parent, report)
             await db.commit()
+            # Fichier ajouté ou modifié dans le dossier : le résumé du projet sera revu
+            from app.services.project_summary import fichiers_recents, noter_dossier
+            noter_dossier(projet.id, fichiers_recents(fiche.parent, {fiche}))
         except Exception as e:
             await db.rollback()
             logger.error(f"📁 Synchronisation de {rel} en échec : {e}", exc_info=True)

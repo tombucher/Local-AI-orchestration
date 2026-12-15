@@ -151,7 +151,10 @@ async def build_project_memory(
     tasks = (await db.execute(
         select(Task)
         .where(Task.project_id == project.id, Task.status != TaskStatus.CANCELLED)
-        .order_by(Task.created_at.desc())
+        # id en second : des tâches créées ensemble ont la même date, et Postgres
+        # les rendait dans un ordre qui changeait → empreinte du résumé changée,
+        # résumé refait pour rien (15/12)
+        .order_by(Task.created_at.desc(), Task.id.desc())
         .limit(MAX_TASK_TITLES)
     )).unique().scalars().all()
     if tasks:
@@ -190,12 +193,12 @@ async def build_project_memory(
     liked = (await db.execute(
         curation_query.where(
             VeilleResult.status.in_([VeilleResultStatus.SAVED, VeilleResultStatus.ACTIONABLE])
-        ).order_by(VeilleResult.updated_at.desc()).limit(MAX_CURATION_EXAMPLES)
+        ).order_by(VeilleResult.updated_at.desc(), VeilleResult.id.desc()).limit(MAX_CURATION_EXAMPLES)
     )).unique().scalars().all()
 
     disliked = (await db.execute(
         curation_query.where(VeilleResult.status == VeilleResultStatus.DISMISSED)
-        .order_by(VeilleResult.updated_at.desc()).limit(MAX_CURATION_EXAMPLES)
+        .order_by(VeilleResult.updated_at.desc(), VeilleResult.id.desc()).limit(MAX_CURATION_EXAMPLES)
     )).unique().scalars().all()
 
     liked_titles = _dedupe([r.title for r in liked], MAX_CURATION_EXAMPLES)

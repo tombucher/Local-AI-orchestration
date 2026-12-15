@@ -83,7 +83,7 @@ async def load_documents(db: AsyncSession, project_id: int) -> List[ProjectDocum
     result = await db.execute(
         select(ProjectDocument)
         .where(ProjectDocument.project_id == project_id, ProjectDocument.enabled.is_(True))
-        .order_by(ProjectDocument.created_at.desc())
+        .order_by(ProjectDocument.created_at.desc(), ProjectDocument.id.desc())
     )
     return list(result.scalars().all())
 
