@@ -1,7 +1,7 @@
 """
 API endpoints for Time Entries (tracking temps)
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy import select, func, and_
@@ -83,7 +83,7 @@ async def start_timer(
         project_id=timer_data.project_id,
         task_id=timer_data.task_id,
         user_id=current_user.id,
-        started_at=datetime.utcnow(),
+        started_at=datetime.now(timezone.utc),
         notes=timer_data.notes
     )
     
@@ -96,12 +96,16 @@ async def start_timer(
 
 @router.post("/stop", response_model=TimeEntryResponse)
 async def stop_timer(
-    timer_data: TimeEntryStop,
+    timer_data: Optional[TimeEntryStop] = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Arrêter le timer actif
+
+    15/12 : le bouton stop envoie une requête sans corps — l'exiger rendait 422 et
+    le chrono ne s'arrêtait jamais. Heure avec fuseau : started_at revient de la
+    base avec fuseau, la soustraire d'un utcnow() sans fuseau plantait.
     
     Calcule automatiquement la durée et la sauvegarde.
     """
@@ -122,12 +126,12 @@ async def stop_timer(
         )
     
     # Arrêter le timer
-    timer.ended_at = datetime.utcnow()
+    timer.ended_at = datetime.now(timezone.utc)
     duration = (timer.ended_at - timer.started_at).total_seconds()
     timer.duration_seconds = int(duration)
     
     # Mettre à jour les notes si fournies
-    if timer_data.notes:
+    if timer_data and timer_data.notes:
         timer.notes = timer_data.notes
     
     await db.commit()
