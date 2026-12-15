@@ -47,3 +47,29 @@ async def test_une_tache_recoit_la_date_du_jour(db_session, test_user):
     texte = await UnifiedOrchestrator(db_session)._fichiers_du_projet(tache, projet)
     assert texte.startswith("## Aujourd'hui\nNous sommes le ")
     assert str(datetime.now().year) in texte
+
+
+def test_la_date_ouvre_la_consigne_d_une_redaction():
+    # 15/12 : au milieu des documents, le modèle n'en tenait pas compte
+    from app.services.livrables import prompt_document, prompt_synthese
+    doc = prompt_document(project_name="Administratif", project_description=None,
+                          brief="Préparer l'AG", documents="x" * 40000)
+    assert doc.startswith("## Aujourd'hui\nNous sommes le ")
+    assert doc.index("Nous sommes le") < doc.index("Préparer l'AG")
+    synthese = prompt_synthese(project_name="P", project_description=None, brief="b",
+                               requetes=["q"], sources=[])
+    assert synthese.startswith("## Aujourd'hui")
+
+
+@pytest.mark.asyncio
+async def test_sans_date_quand_la_consigne_l_a_deja(db_session, test_user):
+    projet = Project(user_id=test_user.id, name="Administratif 2", type=ProjectType.PERSONAL,
+                     status=ProjectStatus.ACTIVE, description="L'association.")
+    db_session.add(projet)
+    await db_session.flush()
+    tache = Task(project_id=projet.id, title="Rédiger", task_type=TaskType.DOCUMENT_WRITING,
+                 status=TaskStatus.READY)
+    db_session.add(tache)
+    await db_session.commit()
+    texte = await UnifiedOrchestrator(db_session)._fichiers_du_projet(tache, projet, avec_date=False)
+    assert "Nous sommes le" not in texte

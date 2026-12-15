@@ -1024,11 +1024,12 @@ RULES:
         return [task.title]
 
     async def _fichiers_du_projet(self, task: Task, project: Project, avec_code: bool = True,
-                                  deja: Optional[List[str]] = None) -> str:
+                                  deja: Optional[List[str]] = None, avec_date: bool = True) -> str:
         """La boîte Projets : les fichiers du projet, notés au journal (13/12),
-        précédés de la date du jour (15/12) — ce bloc arrive dans toutes les tâches
-        qui lisent le dossier (rédaction, recherche, administratif, code)."""
-        aujourd_hui = date_du_jour()
+        précédés de la date du jour (15/12). Rédaction, recherche et administratif
+        la reçoivent tout en haut de leur consigne (noyée entre 44 000 caractères
+        de documents, le modèle n'en tenait pas compte) : avec_date=False."""
+        aujourd_hui = date_du_jour() if avec_date else ""
         try:
             texte, lus = await boite_projets.fichiers_pour_une_tache(self.db, task, project, avec_code=avec_code,
                                                                      deja=deja or [])
@@ -1075,7 +1076,7 @@ RULES:
             project_description=project.description,
             brief=brief,
             plan=plan,
-            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project)) if p),
+            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project, avec_date=False)) if p),
             upstream=upstream,
             model=model,
             feedback="\n\n".join(p for p in (task.validation_notes, task.user_notes) if p and p.strip()) or None,
@@ -1267,7 +1268,7 @@ RULES:
         task.llm_prompt = prompt_synthese(
             project_name=project.name, project_description=project.description,
             brief=brief, requetes=requetes, sources=sources,
-            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project)) if p),
+            documents="\n\n".join(p for p in (documents.text, await self._fichiers_du_projet(task, project, avec_date=False)) if p),
             upstream=upstream,
         )
         try:
@@ -1328,8 +1329,10 @@ RULES:
 
         original_prompt = task.llm_prompt or task.description or task.title
         upstream = await build_upstream_context(self.db, task)
-        fichiers = await self._fichiers_du_projet(task, project)
-        task.llm_prompt = f"""{original_prompt}
+        fichiers = await self._fichiers_du_projet(task, project, avec_date=False)
+        task.llm_prompt = f"""{date_du_jour()}
+
+{original_prompt}
 {chr(10) + upstream + chr(10) if upstream else ''}{chr(10) + fichiers + chr(10) if fichiers else ''}
 INSTRUCTIONS SUPPLÉMENTAIRES:
 Génère une checklist administrative détaillée avec:

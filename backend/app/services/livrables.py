@@ -78,7 +78,7 @@ def prompt_document(
     precedente: Optional[str] = None,
 ) -> str:
     """Prompt d'un document à produire pour une tâche de rédaction."""
-    parties = [f"Tu produis un livrable pour le projet « {project_name} ».\n\n"]
+    parties = [date_du_jour() + "\n\n", f"Tu produis un livrable pour le projet « {project_name} ».\n\n"]
     parties.append(_bloc("Le projet", project_description))
     parties.append(_bloc("Ce qu'il faut produire", brief))
     if plan:
@@ -137,7 +137,7 @@ def prompt_synthese(
     upstream: Optional[str] = None,
 ) -> str:
     """Prompt de synthèse d'une recherche web, sources numérotées."""
-    parties = [f"Tu réponds à une recherche pour le projet « {project_name} ».\n\n"]
+    parties = [date_du_jour() + "\n\n", f"Tu réponds à une recherche pour le projet « {project_name} ».\n\n"]
     parties.append(_bloc("Le projet", project_description))
     parties.append(_bloc("Ce qu'il faut trouver", brief))
     if documents:
