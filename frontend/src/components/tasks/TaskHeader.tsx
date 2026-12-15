@@ -1,8 +1,9 @@
 /**
- * En-tête de la page tâche : titre, badges, description, actions (chrono, éditer, supprimer).
+ * En-tête de la page tâche : titre, badges, description, actions (éditer, supprimer).
+ * 15/12 : le bouton « Chrono » est retiré — rien ne relisait le temps noté.
  */
 
-import { Edit, Play, Trash2 } from 'lucide-react';
+import { Edit, Trash2 } from 'lucide-react';
 import type { Task } from '../../types/task.types';
 import { StatusBadge } from './StatusBadge';
 import { PriorityBadge } from './PriorityBadge';
@@ -10,13 +11,11 @@ import { getTaskTypeIcon, getTaskTypeLabel } from './taskTypeUtils';
 
 interface TaskHeaderProps {
   task: Task;
-  canStartTimer: boolean;
-  onStartTimer: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-export const TaskHeader = ({ task, canStartTimer, onStartTimer, onEdit, onDelete }: TaskHeaderProps) => (
+export const TaskHeader = ({ task, onEdit, onDelete }: TaskHeaderProps) => (
   <div className="bg-paper-card shadow-card border border-ink-line p-6 mb-6">
     <div className="flex items-start justify-between gap-4 mb-4">
       <div className="flex-1 min-w-0">
@@ -31,15 +30,6 @@ export const TaskHeader = ({ task, canStartTimer, onStartTimer, onEdit, onDelete
         </div>
       </div>
       <div className="flex gap-2 shrink-0">
-        {canStartTimer && (
-          <button
-            onClick={onStartTimer}
-            className="flex items-center gap-2 px-4 py-2 text-success bg-success/5 border border-success/30 hover:bg-success/15 transition-colors"
-          >
-            <Play className="w-4 h-4" />
-            Chrono
-          </button>
-        )}
         <button
           onClick={onEdit}
           className="flex items-center gap-2 px-4 py-2 text-ink-soft bg-paper-warm hover:text-ink transition-colors"

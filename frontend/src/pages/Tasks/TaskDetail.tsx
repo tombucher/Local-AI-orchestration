@@ -12,7 +12,6 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ChevronRight, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTasksStore } from '../../stores/tasksStore';
-import { useTimerStore } from '../../stores/timerStore';
 import { Navbar } from '../../components/Layout/Navbar';
 import { Sidebar } from '../../components/Layout/Sidebar';
 import { ValidationModal } from '../../components/tasks/ValidationModal';
@@ -49,7 +48,6 @@ export const TaskDetail = () => {
     currentTask, loading, fetchTask, validateTask, rejectTask, generateTask,
     deleteTask, stopGeneration, retryTask, activateTask, completeTask,
   } = useTasksStore();
-  const { currentTimer: activeTimer, startTimer } = useTimerStore();
 
   const [modalType, setModalType] = useState<ModalType>(null);
   const [confirm, setConfirm] = useState<PendingConfirm>(null);
@@ -205,7 +203,6 @@ export const TaskDetail = () => {
     onConfirm: () => run(async () => { await deleteTask(task.id); navigate('/tasks'); }, 'Tâche supprimée'),
   });
 
-  const handleStartTimer = () => run(async () => { await startTimer(task.project_id, task.id); }, 'Chrono démarré sur cette tâche');
 
   const handleVeilleRefine = async (refinement: VeilleRefinePayload) => {
     await tasksService.refineVeille(task.id, refinement);
@@ -248,8 +245,6 @@ export const TaskDetail = () => {
 
       <TaskHeader
         task={task}
-        canStartTimer={!activeTimer}
-        onStartTimer={handleStartTimer}
         onEdit={() => navigate(`/tasks/${task.id}/edit`)}
         onDelete={handleDelete}
       />

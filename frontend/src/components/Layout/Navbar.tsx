@@ -1,7 +1,7 @@
 /**
  * Navbar : bandeau supérieur du « journal d'atelier »
  * - Marque en Fraunces + filet fort
- * - Chrono en cours, utilisateur, déconnexion
+ * - Utilisateur, déconnexion (le chrono est retiré le 15/12 : rien ne s'en servait)
  * - Sous lg, la barre latérale disparaît : le bouton ☰ ouvre le sommaire en
  *   tiroir (il n'ouvrait rien, l'app était sans navigation sur téléphone)
  */
@@ -11,7 +11,6 @@ import { LogOut, Menu, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../stores/authStore';
 import { APP_NAME } from '../../utils/constants';
-import { TimerWidget } from '../TimerWidget';
 import { navItems } from './Sidebar';
 
 export const Navbar = () => {
@@ -44,10 +43,9 @@ export const Navbar = () => {
             </Link>
           </div>
 
-          {/* Chrono + User + Logout */}
+          {/* User + Logout */}
           {user && (
             <div className="flex items-center space-x-4">
-              <TimerWidget />
               <div className="hidden md:block text-right">
                 <p className="text-sm font-medium text-ink">
                   {user.full_name}
