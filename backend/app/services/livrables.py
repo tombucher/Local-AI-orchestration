@@ -11,6 +11,7 @@ Ce module rassemble les prompts des livrables texte (documents, recherches)
 pour qu'ils soient lisibles, testables et cohérents entre eux.
 """
 
+import re
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional, Sequence
 from zoneinfo import ZoneInfo
@@ -76,6 +77,7 @@ def prompt_document(
     upstream: Optional[str] = None,
     feedback: Optional[str] = None,
     precedente: Optional[str] = None,
+    pas_encore_applique: Optional[str] = None,
 ) -> str:
     """Prompt d'un document à produire pour une tâche de rédaction."""
     parties = [date_du_jour() + "\n\n", f"Tu produis un livrable pour le projet « {project_name} ».\n\n"]
@@ -95,9 +97,38 @@ def prompt_document(
                  "ne repose pas une question à laquelle il a répondu)") if precedente else \
             "Remarques sur la version précédente (à prendre en compte)"
         parties.append(_bloc(titre, feedback))
+    if precedente and pas_encore_applique:
+        parties.append(_bloc(
+            "Ce que ta version précédente n'applique pas encore — c'est la raison de cette nouvelle "
+            "version ; chaque point doit être visible dans ce que tu écris, recopier la version "
+            "précédente n'est pas une réponse", pas_encore_applique))
     parties.append(REGLES_LIVRABLE)
     parties.append("\n\nÉcris le document, directement, en commençant par son titre.")
     return "".join(parties)
+
+
+def prompt_verification(*, brief: str, feedback: str, precedente: str) -> str:
+    """« Refaire » : avant de réécrire, le modèle confronte chaque remarque de Tom à sa
+    version précédente (15/12, tâche 1824 : avec « garde ce qui va », il jugeait tout
+    appliqué et recopiait sa version mot pour mot)."""
+    return (date_du_jour() + "\n\n"
+            + _bloc("La demande", brief[:3000])
+            + _bloc("Les remarques de Tom, de la plus ancienne à la plus récente", feedback)
+            + _bloc("Ta version précédente", precedente[:12000])
+            + "Tom a demandé de refaire ce document : la version précédente ne lui convient pas. "
+            "Reprends ses remarques une par une, surtout les plus récentes, et vérifie dans la version "
+            "précédente si chacune est VRAIMENT appliquée (un montant, une phrase, une ligne de "
+            "tableau qui le montre), en tenant compte de la date du jour. Liste seulement celles qui "
+            "ne le sont pas, une par ligne : « - ce qu'il a demandé → ce qu'il faut changer, où ». "
+            "Pas d'introduction, pas de commentaire. Si tout est appliqué, réponds seulement RIEN.")
+
+
+def nettoyer_verification(texte: Optional[str]) -> Optional[str]:
+    """Garde la liste des points non appliqués ; None si le modèle répond RIEN ou rien."""
+    texte = re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL).strip()
+    if not texte or re.fullmatch(r"\W*RIEN\W*", texte, flags=re.IGNORECASE):
+        return None
+    return texte[:4000]
 
 
 def prompt_requetes(project_name: str, project_description: Optional[str],

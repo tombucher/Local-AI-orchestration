@@ -161,12 +161,28 @@ class DocumentGeneratorModule:
         seul montant. Ici le plan vient des sous-tâches de l'utilisateur, les
         règles exigent du concret, et la longueur n'est plus plafonnée par section.
         """
-        from app.services.livrables import SYSTEME_LIVRABLE, prompt_document
+        from app.services.livrables import (
+            SYSTEME_LIVRABLE, nettoyer_verification, prompt_document, prompt_verification,
+        )
+
+        pas_encore_applique = None
+        if precedente and feedback:
+            # « Refaire » : d'abord ce que la version précédente n'applique pas encore
+            try:
+                verification = await asyncio.to_thread(
+                    self._generate_with_llm,
+                    prompt=prompt_verification(brief=brief, feedback=feedback, precedente=precedente),
+                    model=model or "mistral", max_tokens=1500, system=SYSTEME_LIVRABLE,
+                )
+                pas_encore_applique = nettoyer_verification(verification)
+                logger.info(f"🔁 Refaire : {pas_encore_applique or 'tout semble appliqué'}")
+            except Exception as e:  # la vérification ne doit pas empêcher de refaire
+                logger.warning(f"🔁 Vérification des remarques impossible : {e}")
 
         prompt = prompt_document(
             project_name=project_name, project_description=project_description,
             brief=brief, plan=plan, documents=documents, upstream=upstream, feedback=feedback,
-            precedente=precedente,
+            precedente=precedente, pas_encore_applique=pas_encore_applique,
         )
         document = await asyncio.to_thread(
             self._generate_with_llm, prompt=prompt, model=model or "mistral",
