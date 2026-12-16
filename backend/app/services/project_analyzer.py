@@ -157,6 +157,32 @@ class ProjectAnalyzer:
         repaired = re.sub(r',\s*([}\]])', r'\1', repaired)
         return json.loads(repaired)
 
+    @staticmethod
+    def _recuperer_json_coupe(content: str) -> Optional[Dict]:
+        """Réponse coupée par la limite de longueur : garde les tâches complètes
+        écrites avant la coupure (16/12, projet CPIE : 32 000 caractères de plan
+        coupés à la 8 192e unité, tout était jeté et Tom n'avait aucune tâche)."""
+        debut = re.search(r'"tasks"\s*:\s*\[', content)
+        if not debut:
+            return None
+        decodeur, separateur = json.JSONDecoder(), re.compile(r'\s*,?\s*')
+        taches, i = [], debut.end()
+        while True:
+            i = separateur.match(content, i).end()
+            if i >= len(content) or content[i] != '{':
+                break
+            try:
+                objet, i = decodeur.raw_decode(content, i)
+            except json.JSONDecodeError:
+                break  # la tâche coupée en plein milieu
+            if isinstance(objet, dict) and objet.get("title"):
+                taches.append(objet)
+        if not taches:
+            return None
+        resume = re.search(r'"summary"\s*:\s*("(?:[^"\\]|\\.)*")', content)
+        return {"summary": json.loads(resume.group(1)) if resume else "", "tasks": taches,
+                "veille": [], "blockers": [], "next_actions": []}
+
     def _get_llm_options(self) -> dict:
         """Échantillonnage d'après la famille du modèle ; la longueur de réponse
         (`num_predict`) est la même pour tous : 10-15 tâches avec sous-tâches et
@@ -608,8 +634,15 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
             elif content.startswith("```"):
                 content = content.replace("```", "").strip()
 
-            # Parser le JSON (tolérant aux artefacts fréquents des LLM)
-            analysis = self._parse_json_lenient(content)
+            # Parser le JSON (tolérant aux artefacts fréquents des LLM) ; s'il a été
+            # coupé, garder les tâches complètes plutôt que tout jeter
+            try:
+                analysis = self._parse_json_lenient(content)
+            except json.JSONDecodeError:
+                analysis = self._recuperer_json_coupe(content)
+                if analysis is None:
+                    raise
+                logger.warning(f"✂️ JSON coupé : {len(analysis['tasks'])} tâches complètes récupérées")
 
             # Mapper les task_type invalides vers des valeurs valides (filet de sécurité)
             task_type_mapping = {
