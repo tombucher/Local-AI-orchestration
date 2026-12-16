@@ -83,6 +83,8 @@ class ProjectAnalysis(BaseModel):
 # ============================================================
 
 MAX_TACHES_SUITE = 3
+# Longueur maximale d'un plan de tâches (tokens) ; un plan plus court s'arrête avant
+REPONSE_ANALYSE = 16384
 
 
 def _titres_existants(project_context: Dict) -> str:
@@ -186,17 +188,18 @@ class ProjectAnalyzer:
     def _get_llm_options(self) -> dict:
         """Échantillonnage d'après la famille du modèle ; la longueur de réponse
         (`num_predict`) est la même pour tous : 10-15 tâches avec sous-tâches et
-        prompts dépassent 4 096 tokens. Le contexte est calculé dans `_chat`."""
+        prompts dépassent 4 096 tokens, et un gros projet (CPIE, 16/12 : création,
+        dev, SEO, contrats) a dépassé 8 192. Le contexte est calculé dans `_chat`."""
         if self._is_qwen3_model():
             return {
                 "temperature": 0.6,
                 "top_p": 0.9,
-                "num_predict": 8192,
+                "num_predict": REPONSE_ANALYSE,
                 "stop": ["</s>"],
             }
         return {
             "temperature": 0.7,
-            "num_predict": 8192,
+            "num_predict": REPONSE_ANALYSE,
         }
 
     def _summarize_ideation_transcript(self, transcript: list, max_chars: int = 6000) -> str:

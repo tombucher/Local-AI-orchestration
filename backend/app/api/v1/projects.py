@@ -1,6 +1,7 @@
 """
 API endpoints for Projects
 """
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List
@@ -1523,9 +1524,10 @@ async def upload_project_document(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Téléverse un fichier texte, un fichier de code ou une image.
+    """Téléverse un fichier texte, un fichier de code, une image, un PDF ou un Word.
 
-    Les PDF sont refusés volontairement : l'extraction coûte trop cher en local.
+    PDF et Word (16/12) : seul leur texte est gardé (pypdf, déjà utilisé pour les
+    dossiers de projets) ; le bouton les grisait et Tom ne pouvait rien déposer.
     """
     await _own_project(db, project_id, current_user.id)
     nom = (file.filename or "document").strip()
@@ -1543,6 +1545,25 @@ async def upload_project_document(
             project_id=project_id, name=nom, kind=DocumentKind.IMAGE,
             mime_type=mime or f"image/{extension}", binary=octets,
             size_bytes=len(octets), note=note,
+        )
+    elif extension in ('pdf', 'docx'):
+        from app.services.boite_projets import MAX_TAILLE_PDF, texte_d_octets
+        if len(octets) > MAX_TAILLE_PDF:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Fichier trop lourd ({len(octets) // 1024 // 1024} Mo) — maximum {MAX_TAILLE_PDF // 1024 // 1024} Mo",
+            )
+        texte = texte_d_octets(nom, octets)
+        if not texte:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=("Aucun texte lisible dans ce fichier (un PDF scanné ?). "
+                        "Dépose plutôt une version texte, ou des captures en images."),
+            )
+        document = ProjectDocument(
+            project_id=project_id, name=nom, kind=DocumentKind.TEXT,
+            mime_type=mime or ("application/pdf" if extension == 'pdf' else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            content=texte, size_bytes=len(octets), note=note,
         )
     elif extension in TEXT_EXTENSIONS or extension in CODE_EXTENSIONS or mime.startswith("text/"):
         if len(octets) > MAX_TEXT_BYTES:
@@ -1567,13 +1588,26 @@ async def upload_project_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(f"Format non pris en charge ({extension or mime or 'inconnu'}). "
-                    "Texte, code et images uniquement — les PDF ne sont pas traités."),
+                    "Texte, code, images, PDF et Word uniquement."),
         )
 
     db.add(document)
     await db.commit()
     await db.refresh(document)
     return _to_response(document)
+
+
+@router.get("/{project_id}/documents/dossier")
+async def get_project_folder_files(
+    project_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ce que Tom a déposé dans le dossier du projet sur son Mac, et ce que l'outil en lit."""
+    from app.services.boite_projets import fichiers_deposes
+    projet = await _own_project(db, project_id, current_user.id)
+    dossier, fichiers = await asyncio.to_thread(fichiers_deposes, projet)
+    return {"dossier": dossier, "fichiers": fichiers}
 
 
 @router.get("/{project_id}/documents/{document_id}", response_model=DocumentDetail)

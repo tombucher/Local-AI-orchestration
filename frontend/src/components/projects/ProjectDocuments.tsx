@@ -8,10 +8,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Code2, FileText, Image as ImageIcon, Paperclip, Plus, Trash2, Upload } from 'lucide-react';
+import { Code2, FileText, FolderOpen, Image as ImageIcon, Paperclip, Plus, Trash2, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { documentsApi } from '../../services/documentsApi';
-import type { DocumentKind, ProjectDocument } from '../../types/document.types';
+import type { DocumentKind, DossierDuProjet, ProjectDocument } from '../../types/document.types';
 import Loader from '../ui/Loader';
 import ConfirmDialog from '../ui/ConfirmDialog';
 
@@ -71,6 +71,11 @@ export const ProjectDocuments = ({ projectId }: Props) => {
   const [contenu, setContenu] = useState('');
   const [envoi, setEnvoi] = useState(false);
   const inputFichier = useRef<HTMLInputElement>(null);
+  const [dossier, setDossier] = useState<DossierDuProjet | null>(null);
+
+  useEffect(() => {
+    documentsApi.dossier(projectId).then(setDossier).catch(() => {});
+  }, [projectId]);
 
   useEffect(() => {
     documentsApi
@@ -178,7 +183,7 @@ export const ProjectDocuments = ({ projectId }: Props) => {
           multiple
           className="hidden"
           onChange={(e) => televerser(e.target.files)}
-          accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.toml,.py,.js,.ts,.tsx,.jsx,.html,.css,.scss,.sh,.sql,.go,.rs,.png,.jpg,.jpeg,.webp,.gif"
+          accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.toml,.py,.js,.ts,.tsx,.jsx,.html,.css,.scss,.sh,.sql,.go,.rs,.png,.jpg,.jpeg,.webp,.gif"
         />
         <button
           onClick={() => inputFichier.current?.click()}
@@ -196,7 +201,7 @@ export const ProjectDocuments = ({ projectId }: Props) => {
           Coller une note
         </button>
         <span className="self-center text-xs text-ink-faint">
-          Texte, code et images · pas de PDF (trop coûteux en local)
+          Texte, code, images, PDF et Word
         </span>
       </div>
 
@@ -304,6 +309,37 @@ export const ProjectDocuments = ({ projectId }: Props) => {
           </ul>
         )}
       </div>
+
+      {/* Ce qu'il a déposé dans le dossier du projet sur son Mac (16/12) */}
+      {dossier?.dossier && (
+        <div className="mt-5 pt-5 border-t border-ink-line">
+          <p className="flex items-center gap-2 text-sm font-medium text-ink">
+            <FolderOpen className="w-4 h-4 text-ink-soft" />
+            Dans le dossier du projet
+          </p>
+          <p className="text-xs text-ink-faint mt-1 break-all">{dossier.dossier}</p>
+          {dossier.fichiers.length === 0 ? (
+            <p className="text-sm text-ink-soft mt-3">
+              Rien pour l'instant. Ce que tu y déposes (PDF, Word, texte) est lu à chaque génération.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-ink-line">
+              {dossier.fichiers.map((f) => (
+                <li key={f.chemin} className="py-2 flex items-start gap-3">
+                  <FileText className="w-4 h-4 text-ink-soft mt-0.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-ink break-words">{f.chemin.split('/').pop()}</p>
+                    <p className="text-xs text-ink-faint figures">
+                      {formatTaille(f.taille)} ·{' '}
+                      {f.lu ? 'lu par l\'outil' : 'pas lu (format non pris en charge ou sans texte)'}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <ConfirmDialog
         open={!!aSupprimer}

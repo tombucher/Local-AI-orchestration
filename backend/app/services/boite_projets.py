@@ -12,10 +12,13 @@ Les garde-fous ne dépendent pas du modèle :
   affiché dans son onglet Production.
 """
 
+import html
+import io
 import json
 import logging
 import re
 import unicodedata
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
@@ -36,8 +39,9 @@ LIGNES_DE_CODE = 60       # d'un fichier de code : l'en-tête, où sont l'usage 
 MAX_LUS_SUR_DISQUE = 40
 MAX_TAILLE_LUE = 200 * 1024
 TEXTES = {".md", ".txt", ".markdown", ".csv", ".json", ".jsx", ".js", ".ts", ".py", ".html", ".css", ".yml", ".yaml"}
-DOCUMENTS = {".md", ".txt", ".markdown", ".pdf"}
+DOCUMENTS = {".md", ".txt", ".markdown", ".pdf", ".docx"}
 PDF = ".pdf"
+DOCX = ".docx"   # 16/12 : les contrats du projet CPIE, en Word
 MAX_TAILLE_PDF = 30 * 1024 * 1024
 MAX_PAGES_PDF = 80
 PAR_FICHIER_DEJA_LA = 20000   # un document déposé qui semble être celui demandé : lu plus longuement
@@ -167,9 +171,61 @@ _PDF_LUS: dict = {}
 _LIGATURE_TI = re.compile(r"(?<=[a-zàâçéèêëîïôûù])[O4](?=[a-zàâçéèêëîïôûù])")
 
 
+def _pdf_en_texte(source) -> Optional[str]:
+    """Le texte d'un PDF (chemin ou flux d'octets). None si illisible ou sans texte."""
+    try:
+        import pypdf
+        logging.getLogger("pypdf").setLevel(logging.ERROR)
+        lecteur = pypdf.PdfReader(source)
+        pages = [(p.extract_text() or "") for p in lecteur.pages[:MAX_PAGES_PDF]]
+        brut = unicodedata.normalize("NFKC", "\n".join(pages))
+        brut = _LIGATURE_TI.sub("ti", brut)
+        brut = re.sub(r"[ \t]+", " ", brut)
+        brut = re.sub(r"\n\s*\n+", "\n\n", brut).strip()
+        if len(brut) < 20:   # en dessous : un scan, sans texte
+            return None
+        if len(lecteur.pages) > MAX_PAGES_PDF:
+            brut += f"\n[… {len(lecteur.pages) - MAX_PAGES_PDF} pages de plus non lues]"
+        return brut
+    except Exception as e:   # PDF abîmé, chiffré…
+        logger.warning(f"📦 PDF illisible : {str(e)[:120]}")
+        return None
+
+
+def _docx_en_texte(source) -> Optional[str]:
+    """Le texte d'un document Word (.docx : un zip dont word/document.xml porte le
+    texte), paragraphe par paragraphe, cellules de tableau comprises. Sans dépendance."""
+    try:
+        with zipfile.ZipFile(source) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8", errors="replace")
+    except Exception as e:   # pas un .docx, fichier abîmé
+        logger.warning(f"📦 Word illisible : {str(e)[:120]}")
+        return None
+    paragraphes = []
+    for bloc in re.split(r"</w:p>", xml):
+        bloc = re.sub(r"<w:tab/>", "\t", bloc)
+        bloc = re.sub(r"<w:br/>", "\n", bloc)
+        morceaux = re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>|(\t|\n)", bloc)
+        ligne = "".join(t or sep for t, sep in morceaux).strip()
+        if ligne:
+            paragraphes.append(html.unescape(ligne))
+    texte = "\n".join(paragraphes).strip()
+    return texte or None
+
+
+def texte_d_octets(nom: str, octets: bytes) -> Optional[str]:
+    """Le texte d'un PDF ou d'un Word téléversé (None si illisible)."""
+    suffixe = Path(nom).suffix.lower()
+    if suffixe == PDF:
+        return _pdf_en_texte(io.BytesIO(octets))
+    if suffixe == DOCX:
+        return _docx_en_texte(io.BytesIO(octets))
+    return None
+
+
 def texte_d_un_pdf(chemin: Path) -> Optional[str]:
-    """Le texte d'un PDF (mis en cache tant que le fichier ne change pas). None si
-    illisible ou sans texte (un scan)."""
+    """Le texte d'un PDF ou d'un Word du dossier, mis en cache tant que le fichier
+    ne change pas. None si illisible ou sans texte (un scan)."""
     try:
         etat = chemin.stat()
     except OSError:
@@ -179,29 +235,16 @@ def texte_d_un_pdf(chemin: Path) -> Optional[str]:
         return _PDF_LUS[cle]
     texte = None
     if etat.st_size <= MAX_TAILLE_PDF:
-        try:
-            import pypdf
-            logging.getLogger("pypdf").setLevel(logging.ERROR)
-            lecteur = pypdf.PdfReader(str(chemin))
-            pages = [(p.extract_text() or "") for p in lecteur.pages[:MAX_PAGES_PDF]]
-            brut = unicodedata.normalize("NFKC", "\n".join(pages))
-            brut = _LIGATURE_TI.sub("ti", brut)
-            brut = re.sub(r"[ \t]+", " ", brut)
-            brut = re.sub(r"\n\s*\n+", "\n\n", brut).strip()
-            if len(brut) >= 20:   # en dessous : un scan, sans texte
-                texte = brut
-                if len(lecteur.pages) > MAX_PAGES_PDF:
-                    texte += f"\n[… {len(lecteur.pages) - MAX_PAGES_PDF} pages de plus non lues]"
-        except Exception as e:   # PDF abîmé, chiffré…
-            logger.warning(f"📦 PDF illisible {chemin.name} : {str(e)[:120]}")
+        lire = _docx_en_texte if chemin.suffix.lower() == DOCX else _pdf_en_texte
+        texte = lire(str(chemin))
     _PDF_LUS[cle] = texte
     return texte
 
 
 def lire_fichier(chemin: Path) -> Optional[str]:
-    """Le texte d'un fichier déposé : texte brut, ou texte d'un PDF."""
+    """Le texte d'un fichier déposé : texte brut, ou texte d'un PDF ou d'un Word."""
     suffixe = chemin.suffix.lower()
-    if suffixe == PDF:
+    if suffixe in (PDF, DOCX):
         return texte_d_un_pdf(chemin)
     if suffixe in TEXTES and chemin.stat().st_size <= MAX_TAILLE_LUE:
         try:
@@ -281,6 +324,26 @@ def note_deja_la(noms: Sequence[str]) -> str:
             "que ce qui ne l'est pas.")
 
 
+def fichiers_deposes(projet: Project) -> Tuple[Optional[str], List[dict]]:
+    """Pour l'onglet Documents : le dossier du projet (en mots pour lui) et ce qu'il y a
+    déposé, avec ce que l'outil en lit (16/12 : ses PDF et ses contrats Word étaient
+    dans le dossier, l'onglet Documents restait vide)."""
+    dossier = dossier_du_projet(projet)
+    if dossier is None:
+        return None, []
+    fiche = Path(projet.source_path or "").name
+    fichiers = []
+    for chemin in _fichiers_sur_le_disque(dossier):
+        rel = chemin.relative_to(dossier).as_posix()
+        if rel == fiche:
+            continue   # la fiche du projet elle-même
+        lisible = chemin.suffix.lower() in DOCUMENTS or chemin.suffix.lower() in TEXTES
+        texte = lire_fichier(chemin) if lisible else None
+        fichiers.append({"chemin": rel, "taille": chemin.stat().st_size,
+                         "lu": texte is not None, "caracteres": len(texte or "")})
+    return pf.display_path(pf.relative(dossier)), fichiers
+
+
 def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
     """Ce qu'il a déposé dans le dossier du projet : (liste lisible, [(nom, texte)])."""
     dossier = dossier_du_projet(projet)
@@ -290,7 +353,7 @@ def _deposes(projet: Project) -> Tuple[List[str], List[Tuple[str, str]]]:
     for chemin in _fichiers_sur_le_disque(dossier):
         rel = chemin.relative_to(dossier).as_posix()
         texte = lire_fichier(chemin)
-        illisible = " — PDF sans texte lisible (un scan ?)" if chemin.suffix.lower() == PDF and texte is None else ""
+        illisible = " — sans texte lisible (un scan ?)" if chemin.suffix.lower() in (PDF, DOCX) and texte is None else ""
         liste.append(f"- {rel} ({_taille(chemin.stat().st_size)}){illisible}")
         if texte is not None:
             textes.append((f"{rel} (sur son Mac)", texte))

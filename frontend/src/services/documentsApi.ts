@@ -4,12 +4,18 @@
 
 import api from './api';
 import type {
-  DocumentTextCreate, DocumentUpdate, ProjectDocument, ProjectDocumentDetail,
+  DocumentTextCreate, DocumentUpdate, DossierDuProjet, ProjectDocument, ProjectDocumentDetail,
 } from '../types/document.types';
 
 export const documentsApi = {
   list: async (projectId: number): Promise<ProjectDocument[]> => {
     const response = await api.get<ProjectDocument[]>(`/projects/${projectId}/documents`);
+    return response.data;
+  },
+
+  /** Ce qu'il a déposé dans le dossier du projet sur son Mac (lecture seule) */
+  dossier: async (projectId: number): Promise<DossierDuProjet> => {
+    const response = await api.get<DossierDuProjet>(`/projects/${projectId}/documents/dossier`);
     return response.data;
   },
 
@@ -19,7 +25,7 @@ export const documentsApi = {
     return response.data;
   },
 
-  /** Fichier texte, code ou image */
+  /** Fichier texte, code, image, PDF ou Word */
   upload: async (projectId: number, file: File, note?: string): Promise<ProjectDocument> => {
     const form = new FormData();
     form.append('file', file);

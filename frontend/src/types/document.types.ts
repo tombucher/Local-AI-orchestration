@@ -37,3 +37,16 @@ export interface DocumentUpdate {
   enabled?: boolean;
   content?: string;
 }
+
+/** Un fichier du dossier du projet sur le Mac, et ce que l'outil en lit */
+export interface FichierDuDossier {
+  chemin: string;
+  taille: number;
+  lu: boolean;
+  caracteres: number;
+}
+
+export interface DossierDuProjet {
+  dossier: string | null;
+  fichiers: FichierDuDossier[];
+}
