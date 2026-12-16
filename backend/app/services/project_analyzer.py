@@ -10,6 +10,7 @@ from app.services.model_registry import (
 )
 import logging
 import re
+import unicodedata
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel, Field
@@ -203,18 +204,49 @@ class ProjectAnalyzer:
         }
 
     @staticmethod
-    def _plan_annonce(transcript: list) -> List[str]:
-        """La liste de tâches que l'assistant a annoncée dans la discussion (« - [ ] … »),
-        dans son dernier message qui en contient au moins trois. 16/12, projet CPIE :
-        23 tâches annoncées, 18 tâches différentes créées — l'appel qui crée les tâches
-        ne voyait que les 800 premiers caractères de l'annonce et refaisait son plan."""
+    def _plan_annonce(transcript: list, depuis_la_derniere_demande: bool = False) -> List[str]:
+        """La liste de tâches que l'assistant a annoncée dans la discussion, dans son
+        dernier message qui en contient au moins trois : cases à cocher « - [ ] … », ou
+        liste numérotée dans un message qui parle de liste, de tâches ou de plan.
+        16/12, projet CPIE : 23 tâches annoncées, 18 autres créées — l'appel qui crée
+        les tâches ne voyait que les 800 premiers caractères de l'annonce.
+        `depuis_la_derniere_demande` : seulement si elle répond au dernier message de Tom."""
         for msg in reversed(transcript or []):
+            if msg.get("role") == "USER" and depuis_la_derniere_demande:
+                return []
             if msg.get("role") != "ASSISTANT":
                 continue
-            lignes = re.findall(r"^\s*[-*]\s*\[[ xX]?\]\s*(.+?)\s*$", msg.get("content") or "", flags=re.M)
+            contenu = msg.get("content") or ""
+            lignes = re.findall(r"^\s*[-*]\s*\[[ xX]?\]\s*(.+?)\s*$", contenu, flags=re.M)
+            if len(lignes) < 3 and re.search(r"t[âa]ches?|liste|plan\b|GENERATE_TASKS", contenu, re.I):
+                lignes = re.findall(r"^\s*\d+[.)]\s+(.+?)\s*$", contenu, flags=re.M)
             if len(lignes) >= 3:
-                return lignes
+                # « **Titre** — précision » : le titre en gras suffit
+                titres = []
+                for l in lignes:
+                    gras = re.match(r"\*\*(.+?)\*\*", l.strip())
+                    titres.append(gras.group(1).strip() if gras else
+                                  re.split(r"\s+[—–]\s+", l.replace("**", "").strip(), maxsplit=1)[0].strip())
+                return titres
+            if depuis_la_derniere_demande:
+                return []
         return []
+
+    @staticmethod
+    def _hors_du_plan(plan: List[str], titres: List[str]) -> List[str]:
+        """Les tâches du projet qui ne correspondent à aucune ligne du plan annoncé."""
+        def mots(t: str) -> set:
+            t = unicodedata.normalize("NFKD", t.lower())
+            t = "".join(c for c in t if not unicodedata.combining(c))
+            return {m for m in re.findall(r"[a-z0-9]+", t) if len(m) > 3}
+        lignes = [mots(l) for l in plan]
+        hors = []
+        for titre in titres:
+            m = mots(titre)
+            # Deux mots en commun (un seul pour une ligne très courte) : « Préparer » seul ne suffit pas
+            if not any(len(m & l) >= (1 if min(len(m), len(l)) <= 2 else 2) for l in lignes if l):
+                hors.append(titre)
+        return hors
 
     def _summarize_ideation_transcript(self, transcript: list, max_chars: int = 6000,
                                        avec_plan: bool = True) -> str:
@@ -346,6 +378,14 @@ Retourne UNIQUEMENT le JSON."""
                         if m.get("role") == "USER" and not (m.get("meta") or {}).get("auto_generated")), "")
         fin = self._summarize_ideation_transcript(transcript or [], max_chars=4000, avec_plan=False)
         liste = "\n".join(f"- {f}" for f in fichiers[:60]) or "(aucun)"
+        plan = self._plan_annonce(transcript, depuis_la_derniere_demande=True)
+        maximum = max(MAX_TACHES_SUITE, len(plan))
+        regle_nombre = (
+            f"- L'assistant vient de lui annoncer cette LISTE en réponse à sa demande : chaque ligne "
+            f"qui n'est pas déjà une tâche du projet (même objet, même si l'intitulé diffère) devient "
+            f"UNE tâche, avec cet intitulé ; aucune autre tâche.\nLISTE ANNONCÉE:\n"
+            + "\n".join(f"- {l}" for l in plan)
+        ) if plan else f"- Le plus souvent UNE seule tâche ; jamais plus de {MAX_TACHES_SUITE}."
         return f"""Le projet « {project_context['name']} » est DÉJÀ EN COURS. Il vient d'en discuter avec l'assistant et demande quelque chose de précis. Propose UNIQUEMENT la ou les tâches qui répondent à SA DEMANDE, rien d'autre : pas un plan du projet.
 
 DESCRIPTION: {project_context['description'][:1500]}
@@ -361,7 +401,7 @@ SA DEMANDE (son dernier message):
 {demande[:2000]}
 
 RÈGLES:
-- Le plus souvent UNE seule tâche ; jamais plus de {MAX_TACHES_SUITE}.
+{regle_nombre}
 - Corriger, régénérer ou compléter un fichier existant = UNE tâche code_generation dont le titre commence par « Corriger » suivi du chemin EXACT du fichier tel qu'il apparaît dans FICHIERS DÉJÀ PRODUITS. Son llm_prompt dit ce qu'il faut corriger (avec l'erreur exacte citée dans la discussion, sa ligne si elle est donnée) et de repartir du fichier existant en gardant ce qui marche.
 - Ne repropose jamais une tâche déjà dans le projet. Pas de tâche de test, de documentation, de recherche ou de veille, sauf s'il la demande explicitement.
 - TYPES VALIDES: research | code_generation | document_writing | administrative | funding_search
@@ -597,8 +637,16 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
             fichiers = [f.path for f in (await collect_project_files(self.db, project)).all]
             analysis_json = await self._generate_analysis(
                 project_context, prompt=self._build_prompt_suite(project_context, project.ideation_transcript, fichiers))
-            analysis_json["tasks"] = (analysis_json.get("tasks") or [])[:MAX_TACHES_SUITE]
+            plan = self._plan_annonce(project.ideation_transcript, depuis_la_derniere_demande=True)
+            analysis_json["tasks"] = (analysis_json.get("tasks") or [])[:max(MAX_TACHES_SUITE, len(plan))]
             analysis_json["veille"] = []
+            hors = self._hors_du_plan(plan, [t.title for t in existing_tasks]) if plan else []
+            if hors:
+                # Rien n'est supprimé sans lui : on lui dit lesquelles ne sont plus dans la liste
+                analysis_json["next_actions"] = [
+                    f"Pas dans la liste annoncée (supprime-les dans l'onglet Tâches si tu n'en veux plus) : "
+                    + " ; ".join(f"« {t} »" for t in hors)
+                ] + list(analysis_json.get("next_actions") or [])
         else:
             analysis_json = await self._generate_analysis(project_context, ideation_context=ideation_context)
 

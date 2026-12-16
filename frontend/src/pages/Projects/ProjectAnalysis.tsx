@@ -2,7 +2,7 @@
  * Page d'analyse intelligente de projet avec suggestions IA
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Navbar } from '../../components/Layout/Navbar';
 import { Sidebar } from '../../components/Layout/Sidebar';
@@ -59,8 +59,12 @@ export const ProjectAnalysisPage = () => {
     }
   };
 
+  // Une seule analyse par projet : en développement React monte la page deux fois,
+  // et le modèle tournait deux fois (16/12, deux réponses différentes, la dernière gagnait)
+  const dejaLancee = useRef<number | null>(null);
   useEffect(() => {
-    if (projectId) {
+    if (projectId && dejaLancee.current !== projectId) {
+      dejaLancee.current = projectId;
       loadAnalysis();
     }
   }, [projectId]);
