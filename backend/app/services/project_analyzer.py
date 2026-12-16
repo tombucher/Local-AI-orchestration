@@ -403,6 +403,7 @@ SA DEMANDE (son dernier message):
 RÈGLES:
 {regle_nombre}
 - Corriger, régénérer ou compléter un fichier existant = UNE tâche code_generation dont le titre commence par « Corriger » suivi du chemin EXACT du fichier tel qu'il apparaît dans FICHIERS DÉJÀ PRODUITS. Son llm_prompt dit ce qu'il faut corriger (avec l'erreur exacte citée dans la discussion, sa ligne si elle est donnée) et de repartir du fichier existant en gardant ce qui marche.
+- dependency_titles : les titres EXACTS des tâches (déjà dans le projet ou proposées ici) qui doivent être faites AVANT celle-ci — vérifier la cohérence de deux documents vient après les avoir relus ou rédigés.
 - Ne repropose jamais une tâche déjà dans le projet. Pas de tâche de test, de documentation, de recherche ou de veille, sauf s'il la demande explicitement.
 - TYPES VALIDES: research | code_generation | document_writing | administrative | funding_search
 - PRIORITÉ: P1.
@@ -836,8 +837,15 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
         project_id: int,
         suggestions: List[TaskSuggestion]
     ) -> List[Task]:
-        """Crée les tâches en BDD à partir des suggestions avec gestion des dépendances."""
+        """Crée les tâches en BDD à partir des suggestions avec gestion des dépendances.
+        Une suggestion peut dépendre d'une tâche déjà dans le projet (16/12, CPIE :
+        « Vérifier la cohérence devis ↔ contrat » arrivait sans lien avec « Relire le devis »)."""
         created_tasks = []
+        existantes = {
+            t.title: t.id for t in (await self.db.execute(
+                select(Task).where(Task.project_id == project_id, Task.status != TaskStatus.CANCELLED)
+            )).scalars().all()
+        }
 
         # Étape 1: Créer toutes les tâches d'abord (sans les dépendances)
         for suggestion in suggestions:
@@ -893,9 +901,10 @@ RÈGLES POUR LES VEILLES AUTOMATIQUES:
 
             for dep_title in suggestion.dependency_titles:
                 dependent_task = title_to_task_map.get(dep_title) if dep_title else None
-                if not dependent_task or dependent_task.id == current_task.id:
+                dep_id = dependent_task.id if dependent_task else existantes.get(dep_title or "")
+                if not dep_id or dep_id == current_task.id:
                     continue  # Dépendance inconnue ou auto-référence
-                pair = (current_task.id, dependent_task.id)
+                pair = (current_task.id, dep_id)
                 if pair in seen:
                     continue
                 seen.add(pair)

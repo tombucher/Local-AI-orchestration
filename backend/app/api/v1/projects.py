@@ -930,12 +930,14 @@ async def get_critical_path(
         )
 
     # Récupérer toutes les tâches du projet (non annulées)
+    # Dans l'ordre de création : sans dépendances, c'est l'ordre du plan (16/12 : sans
+    # tri, une tâche lancée remontait en tête de liste)
     tasks_query = select(Task).where(
         and_(
             Task.project_id == project_id,
             Task.status != TaskStatus.CANCELLED
         )
-    )
+    ).order_by(Task.id)
     result = await db.execute(tasks_query)
     tasks = result.scalars().all()
 
