@@ -202,7 +202,22 @@ class ProjectAnalyzer:
             "num_predict": REPONSE_ANALYSE,
         }
 
-    def _summarize_ideation_transcript(self, transcript: list, max_chars: int = 6000) -> str:
+    @staticmethod
+    def _plan_annonce(transcript: list) -> List[str]:
+        """La liste de tâches que l'assistant a annoncée dans la discussion (« - [ ] … »),
+        dans son dernier message qui en contient au moins trois. 16/12, projet CPIE :
+        23 tâches annoncées, 18 tâches différentes créées — l'appel qui crée les tâches
+        ne voyait que les 800 premiers caractères de l'annonce et refaisait son plan."""
+        for msg in reversed(transcript or []):
+            if msg.get("role") != "ASSISTANT":
+                continue
+            lignes = re.findall(r"^\s*[-*]\s*\[[ xX]?\]\s*(.+?)\s*$", msg.get("content") or "", flags=re.M)
+            if len(lignes) >= 3:
+                return lignes
+        return []
+
+    def _summarize_ideation_transcript(self, transcript: list, max_chars: int = 6000,
+                                       avec_plan: bool = True) -> str:
         """Discussion d'idéation à inclure dans le prompt de génération des tâches.
 
         On garde la FIN de la discussion — c'est là que se trouvent les
@@ -230,7 +245,14 @@ class ProjectAnalyzer:
                 break
             garde.append(line)
             total += len(line) + 1
-        return "\n".join(reversed(garde))
+        texte = "\n".join(reversed(garde))
+        plan = self._plan_annonce(transcript) if avec_plan else []
+        if plan:
+            texte += ("\n\nPLAN ANNONCÉ À L'UTILISATEUR DANS LA DISCUSSION — c'est ce qu'il attend : "
+                      "une tâche par ligne, dans cet ordre, avec cet intitulé (tu peux le préciser). "
+                      "N'ajoute pas d'autres tâches et n'en retire pas, sauf si l'utilisateur a demandé "
+                      "un changement après ce plan.\n" + "\n".join(f"- {l}" for l in plan))
+        return texte
 
     def _build_system_prompt(self) -> str:
         """Retourne le system prompt adapté au modèle."""
@@ -306,7 +328,7 @@ SCHÉMA JSON ATTENDU:
 RÈGLES:
 - Réponds dans LA MÊME LANGUE que la description du projet
 - task_type: UNIQUEMENT les 8 valeurs listées, n'invente PAS de nouveaux types
-- Nombre de tâches adapté à la complexité (3 mini projet, 15-30 gros projet)
+- Nombre de tâches adapté à la complexité (3 mini projet, 15-30 gros projet) ; s'il y a un PLAN ANNONCÉ, exactement ses lignes
 - 3-5 sous-tâches concrètes par tâche
 - Couvre les aspects que l'outil peut produire : conception, code, documents, recherche
 - Code web : le résultat s'ouvre directement dans un navigateur, sans installation. Pas de package.json, npm, Vite, React ni étape de build ; bibliothèques (three.js, p5.js, GSAP…) via CDN. Pour un site ou une application, la PREMIÈRE tâche de code produit `index.html`. Chaque tâche de code nomme SON fichier dans son llm_prompt (`index.html`, `styles.css`, `experience-1.js`…) ; deux tâches n'écrivent jamais le même fichier, sauf une tâche finale « Intégration » qui les relie.
@@ -322,7 +344,7 @@ Retourne UNIQUEMENT le JSON."""
         """Projet en cours, après une discussion : seulement ce qu'elle demande."""
         demande = next((m.get("content", "") for m in reversed(transcript or [])
                         if m.get("role") == "USER" and not (m.get("meta") or {}).get("auto_generated")), "")
-        fin = self._summarize_ideation_transcript(transcript or [], max_chars=4000)
+        fin = self._summarize_ideation_transcript(transcript or [], max_chars=4000, avec_plan=False)
         liste = "\n".join(f"- {f}" for f in fichiers[:60]) or "(aucun)"
         return f"""Le projet « {project_context['name']} » est DÉJÀ EN COURS. Il vient d'en discuter avec l'assistant et demande quelque chose de précis. Propose UNIQUEMENT la ou les tâches qui répondent à SA DEMANDE, rien d'autre : pas un plan du projet.
 
@@ -455,7 +477,7 @@ RÉPONDS EN JSON VALIDE (sans markdown, sans commentaires):
 RÈGLES STRICTES:
 - Langue: MÊME LANGUE que le projet
 - task_type: UNIQUEMENT les 8 valeurs listées (choisis le PLUS ADAPTÉ à la nature de la tâche!)
-- Nombre de tâches: adapté à la complexité (2-3 pour mini projet, 15-30+ pour gros projet)
+- Nombre de tâches: adapté à la complexité (2-3 pour mini projet, 15-30+ pour gros projet) ; s'il y a un PLAN ANNONCÉ, exactement ses lignes
 - Sous-tâches: 3-5 actions concrètes par tâche (pas juste 2!)
 - Sois EXHAUSTIF sur ce que l'outil peut produire : conception, code, documents, recherche
 - Code web : le résultat s'ouvre directement dans un navigateur, sans installation. Pas de package.json, npm, Vite, React ni étape de build ; bibliothèques (three.js, p5.js, GSAP…) via CDN. Pour un site ou une application, la PREMIÈRE tâche de code produit `index.html`. Chaque tâche de code nomme SON fichier dans son llm_prompt (`index.html`, `styles.css`, `experience-1.js`…) ; deux tâches n'écrivent jamais le même fichier, sauf une tâche finale « Intégration » qui les relie.
