@@ -295,6 +295,7 @@ Constat au 11/11 : 64 tâches « créées » dormaient, 0 en file, 0 à valider 
 Les modèles changent souvent : ne jamais coder un nom en dur, passer par `backend/app/services/model_registry.py`. Préférer les variantes `-mlx` (Apple Silicon).
 
 ## 🐛 Bugs notables corrigés en 2026
+- 17/12 (CERFA Composer) : deux gros PDF remplissaient tout le budget de documents, le texte de présentation et le budget de l'utilisateur n'étaient que cités → part équitable par document (`_parts_equitables`, les courts en entier). « Remplir un formulaire / compléter un budget » était classé administratif (checklist générique, formulaire inventé) → rédaction. Limite restante : une tâche terminée ne se relance que par « Refaire » avec une remarque.
 - Génération LLM qui coupait au premier token (stop token vide) ; boucles de thinking sur qwen3.6+ (`think=False` natif).
 - Analyse de projet vide (accolades doublées dans un prompt non-f-string ; appel Ollama synchrone qui gelait l'API ; modèle supprimé → 404 silencieux).
 - Création des tâches suggérées qui relançait toute l'analyse ; veilles suggérées jamais planifiées ; veilles récurrentes dupliquées toutes les 15 min.
