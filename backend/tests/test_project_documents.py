@@ -76,16 +76,21 @@ def test_contexte_vide_est_falsy():
 
 @pytest.mark.asyncio
 async def test_budget_respecte_et_documents_excedentaires_cites(monkeypatch):
-    """Au-delà du budget, un document doit être cité, pas injecté en entier."""
+    """Au-delà du budget, chaque document reçoit sa part, tronquée (17/12) ;
+    ceux dont la part serait dérisoire sont seulement cités."""
     from app.services import project_documents as pd
 
     gros = [FauxDocument(f"doc-{i}.md", content="x" * 5000) for i in range(6)]
     monkeypatch.setattr(pd, "load_documents", lambda db, pid: _async(gros))
 
     ctx = await pd.build_document_context(None, 1, objective="", max_chars=9000)
-    assert ctx.used, "aucun document injecté"
-    assert ctx.mentioned, "les documents hors budget doivent être cités"
+    assert len(ctx.used) == 6 and ctx.text.count("(document tronqué)") == 6
     assert len(ctx.text) < 9000 + 2000  # budget + en-têtes
+
+    foule = [FauxDocument(f"doc-{i}.md", content="x" * 5000) for i in range(40)]
+    monkeypatch.setattr(pd, "load_documents", lambda db, pid: _async(foule))
+    ctx = await pd.build_document_context(None, 1, objective="", max_chars=9000)
+    assert ctx.mentioned, "les parts dérisoires doivent être citées"
 
 
 @pytest.mark.asyncio

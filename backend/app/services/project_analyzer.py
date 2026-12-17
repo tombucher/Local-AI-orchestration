@@ -406,6 +406,7 @@ RÈGLES:
 - dependency_titles : les titres EXACTS des tâches (déjà dans le projet ou proposées ici) qui doivent être faites AVANT celle-ci — vérifier la cohérence de deux documents vient après les avoir relus ou rédigés.
 - Ne repropose jamais une tâche déjà dans le projet. Pas de tâche de test, de documentation, de recherche ou de veille, sauf s'il la demande explicitement.
 - TYPES VALIDES: research | code_generation | document_writing | administrative | funding_search
+- Remplir un formulaire, compléter un budget, rédiger un dossier = document_writing (l'outil écrit le contenu) ; administrative seulement pour une démarche que l'utilisateur fait lui-même (checklist).
 - PRIORITÉ: P1.
 
 SCHÉMA JSON ATTENDU:
@@ -458,7 +459,7 @@ TYPES DISPONIBLES (CHOISIS LE PLUS ADAPTÉ):
 - research: Recherche, exploration, veille manuelle, création de mood boards, recherche visuelle, études
 - code_generation: Écriture de code, développement logiciel, creative coding
 - document_writing: Rédaction de textes, contenus, documentation, articles
-- administrative: Organisation, planification, configuration, tests, déploiement
+- administrative: Démarches que l'utilisateur fait lui-même (envoyer, déposer, appeler, signer), organisation, tests, déploiement — produit une checklist, pas de contenu
 - funding_search: Recherche de financements, subventions, sponsors
 - veille: Veille récurrente automatique (suivi web, liens commentés, monitoring de sujets)
 
@@ -467,6 +468,7 @@ IMPORTANT SUR LES TYPES:
 - "Write code", "Develop feature", "Implement algorithm" → code_generation
 - "Write article", "Document process", "Create content" → document_writing
 - "Plan tasks", "Setup environment", "Test application" → administrative
+- "Remplir un formulaire / CERFA", "Compléter un budget", "Rédiger un dossier, une lettre, un contrat" → document_writing (l'outil produit le contenu à reporter, pas une marche à suivre)
 
 IMPORTANT: Réponds dans LA MÊME LANGUE que la description du projet.
 

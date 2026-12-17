@@ -78,6 +78,26 @@ def _relevance(doc: ProjectDocument, needle: set) -> float:
     return len(haystack & needle) / len(needle)
 
 
+def _parts_equitables(longueurs: List[int], budget: int,
+                      plafond: int = MAX_CHARS_PER_DOCUMENT) -> List[int]:
+    """Part de chaque document dans le budget (17/12, CERFA Composer).
+
+    Servis dans l'ordre de pertinence, deux gros PDF (formulaire et notice)
+    remplissaient tout le budget et le texte de présentation et le budget de
+    l'utilisateur, courts et essentiels, n'étaient que cités. Ici, les plus
+    courts d'abord : chacun reçoit au plus une part égale de ce qui reste, et
+    ce qu'un petit document ne prend pas revient aux longs.
+    """
+    parts = [0] * len(longueurs)
+    reste = budget
+    ordre = sorted(range(len(longueurs)), key=lambda i: longueurs[i])
+    for rang, i in enumerate(ordre):
+        part = reste // (len(ordre) - rang)
+        parts[i] = min(longueurs[i], part, plafond)
+        reste -= parts[i]
+    return parts
+
+
 async def load_documents(db: AsyncSession, project_id: int) -> List[ProjectDocument]:
     """Documents actifs d'un projet, les plus récents d'abord."""
     result = await db.execute(
@@ -112,20 +132,18 @@ async def build_document_context(
     textuels.sort(key=lambda d: -_relevance(d, needle))
 
     contexte = DocumentContext()
-    budget = max_chars
     extraits: List[str] = []
 
-    for doc in textuels:
-        contenu = (doc.content or '').strip()
-        if not contenu:
-            continue
-        if budget < 400:  # plus la place d'injecter quoi que ce soit d'utile
+    textuels = [d for d in textuels if (d.content or '').strip()]
+    parts = _parts_equitables([len(d.content.strip()) for d in textuels], max_chars)
+
+    for doc, limite in zip(textuels, parts):
+        contenu = doc.content.strip()
+        if limite < 400 and len(contenu) > limite:  # trop peu pour être utile
             contexte.mentioned.append(doc.name)
             continue
-        limite = min(MAX_CHARS_PER_DOCUMENT, budget)
         tronque = len(contenu) > limite
         corps = contenu[:limite] + ("\n… (document tronqué)" if tronque else "")
-        budget -= len(corps)
         contexte.used.append(doc.name)
 
         entete = f"#### {doc.name}"
