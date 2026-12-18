@@ -1322,10 +1322,10 @@ async def refaire(
     precedente = (task.generated_code or '').strip()
     if precedente:
         versions = list(metadata.get("versions") or [])
-        versions.append({"date": datetime.now(timezone.utc).isoformat(), "contenu": precedente[:20000],
+        versions.append({"date": datetime.now(timezone.utc).isoformat(), "contenu": precedente[:60000],
                          "reponse": task.user_notes})
         metadata["versions"] = versions[-MAX_VERSIONS:]
-        metadata["version_precedente"] = precedente[:20000]
+        metadata["version_precedente"] = precedente[:60000]
     task.task_metadata = metadata
     task.status = TaskStatus.READY
     task.generated_code = None

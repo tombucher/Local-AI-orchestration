@@ -179,6 +179,28 @@ class DocumentGeneratorModule:
             except Exception as e:  # la vérification ne doit pas empêcher de refaire
                 logger.warning(f"🔁 Vérification des remarques impossible : {e}")
 
+        if precedente and feedback:
+            # Correction ciblée : seuls les blocs concernés sont réécrits (18/12)
+            from app.services.livrables import appliquer_corrections, decouper_blocs, prompt_correction
+            blocs = decouper_blocs(precedente)
+            if len(blocs) >= 3:
+                try:
+                    reponse = await asyncio.to_thread(
+                        self._generate_with_llm,
+                        prompt=prompt_correction(brief=brief, feedback=feedback, blocs=blocs,
+                                                 pas_encore_applique=pas_encore_applique,
+                                                 documents=documents, upstream=upstream),
+                        model=model or "mistral", max_tokens=8000, system=SYSTEME_LIVRABLE,
+                    )
+                    corrige = appliquer_corrections(blocs, reponse)
+                    if corrige:
+                        logger.info(f"✓ Livrable corrigé par blocs ({len(precedente)} → {len(corrige)} chars, "
+                                    f"{len(reponse or '')} chars générés)")
+                        return corrige
+                    logger.warning("🔁 Correction par blocs inexploitable : réécriture complète")
+                except Exception as e:
+                    logger.warning(f"🔁 Correction par blocs impossible ({e}) : réécriture complète")
+
         prompt = prompt_document(
             project_name=project_name, project_description=project_description,
             brief=brief, plan=plan, documents=documents, upstream=upstream, feedback=feedback,

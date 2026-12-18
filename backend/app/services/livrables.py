@@ -17,6 +17,8 @@ from typing import Iterable, List, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 _PARIS = ZoneInfo("Europe/Paris")
+# Version précédente transmise au modèle lors d'un « Refaire » (12 000 coupait les contrats)
+MAX_PRECEDENTE = 60000
 _JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 _MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
          "septembre", "octobre", "novembre", "décembre"]
@@ -91,7 +93,7 @@ def prompt_document(
         parties.append(upstream.strip() + "\n\n")
     if precedente:
         # « Refaire avec ma réponse » : on corrige cette version, on ne repart pas de zéro
-        parties.append(_bloc("Ta version précédente (garde ce qui va, corrige le reste)", precedente[:12000]))
+        parties.append(_bloc("Ta version précédente (garde ce qui va, corrige le reste)", precedente[:MAX_PRECEDENTE]))
     if feedback:
         titre = ("Ses corrections et ses réponses à tes questions (à appliquer toutes ; "
                  "ne repose pas une question à laquelle il a répondu)") if precedente else \
@@ -114,7 +116,7 @@ def prompt_verification(*, brief: str, feedback: str, precedente: str) -> str:
     return (date_du_jour() + "\n\n"
             + _bloc("La demande", brief[:3000])
             + _bloc("Les remarques de Tom, de la plus ancienne à la plus récente", feedback)
-            + _bloc("Ta version précédente", precedente[:12000])
+            + _bloc("Ta version précédente", precedente[:MAX_PRECEDENTE])
             + "Tom a demandé de refaire ce document : la version précédente ne lui convient pas. "
             "Reprends ses remarques une par une, surtout les plus récentes, et vérifie dans la version "
             "précédente si chacune est VRAIMENT appliquée (un montant, une phrase, une ligne de "
@@ -196,3 +198,94 @@ N'invente rien : une information absente des sources est signalée comme manquan
 recherche ni méthodologie. Si les sources sont vides ou hors sujet, dis-le en une ligne et donne les 3 à 5 \
 pistes précises (adresse exacte, interlocuteur) pour obtenir l'information.""")
     return "".join(parties)
+
+
+# --- « Refaire » ciblé (18/12) ----------------------------------------------
+# Réécrire tout un contrat de 23 000 caractères pour changer deux clauses
+# coûtait dix minutes de génération, et le modèle perdait au passage des
+# clauses qu'on ne lui demandait pas de toucher. Désormais il ne renvoie que
+# les blocs à changer ; le reste du document est recollé tel quel.
+
+_TITRE = re.compile(r"^#{1,4}\s+\S")
+
+
+def decouper_blocs(texte: str) -> List[str]:
+    """Le document en blocs : chacun commence à un titre Markdown (# à ####) et va
+    jusqu'au suivant. Ce qui précède le premier titre forme un bloc à part.
+    Les titres dans un bloc de code ``` ne coupent pas."""
+    blocs: List[List[str]] = [[]]
+    dans_code = False
+    for ligne in (texte or "").split("\n"):
+        if ligne.lstrip().startswith("```"):
+            dans_code = not dans_code
+        if not dans_code and _TITRE.match(ligne) and any(l.strip() for l in blocs[-1]):
+            blocs.append([])
+        blocs[-1].append(ligne)
+    return ["\n".join(b) for b in blocs if "\n".join(b).strip()]
+
+
+def _titre_du_bloc(bloc: str) -> str:
+    premiere = bloc.strip().split("\n", 1)[0].strip()
+    return premiere if _TITRE.match(premiere) else "(début du document, avant le premier titre)"
+
+
+def prompt_correction(*, brief: str, feedback: str, blocs: Sequence[str],
+                      pas_encore_applique: Optional[str] = None,
+                      documents: Optional[str] = None, upstream: Optional[str] = None) -> str:
+    """Le modèle reçoit le document découpé en blocs numérotés et ne renvoie que
+    ceux qu'il faut changer pour appliquer les remarques de Tom."""
+    numerotes = "\n\n".join(f"@@ BLOC {i}\n{b.strip()}" for i, b in enumerate(blocs, 1))
+    parties = [date_du_jour() + "\n\n", _bloc("La demande", brief[:3000])]
+    if documents:
+        parties.append(documents.strip() + "\n\n")
+    if upstream:
+        parties.append(upstream.strip() + "\n\n")
+    parties.append(_bloc("Le document actuel, découpé en blocs numérotés", numerotes))
+    parties.append(_bloc("Les remarques de Tom, de la plus ancienne à la plus récente", feedback))
+    if pas_encore_applique:
+        parties.append(_bloc("Ce que le document n'applique pas encore — à corriger en priorité",
+                             pas_encore_applique))
+    parties.append(REGLES_LIVRABLE)
+    parties.append(
+        "\n\nTom demande une nouvelle version. Ne réécris PAS tout le document : renvoie seulement "
+        "les blocs qu'il faut changer pour appliquer ses remarques, surtout les plus récentes. "
+        "Pour chacun, une ligne « @@ BLOC n » (son numéro) puis le bloc complet corrigé, titre "
+        "compris. Pour ajouter un bloc nouveau, une ligne « @@ APRÈS n » puis le bloc. Pour "
+        "supprimer un bloc, « @@ BLOC n » suivi de rien. Les blocs que tu ne renvoies pas restent "
+        "tels quels, mot pour mot. Rien d'autre : pas d'introduction, pas de commentaire."
+    )
+    return "".join(parties)
+
+
+_MARQUE = re.compile(r"^\s*@@\s*(BLOC|APR[ÈE]S)\s+(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def appliquer_corrections(blocs: Sequence[str], reponse: Optional[str]) -> Optional[str]:
+    """Recolle le document avec les blocs corrigés. None si la réponse ne contient
+    aucune correction exploitable (l'appelant réécrit alors le document en entier)."""
+    texte = re.sub(r"<think>.*?</think>", "", reponse or "", flags=re.DOTALL)
+    marques = list(_MARQUE.finditer(texte))
+    if not marques:
+        return None
+    remplaces: dict = {}
+    ajouts: dict = {}
+    for i, m in enumerate(marques):
+        fin = marques[i + 1].start() if i + 1 < len(marques) else len(texte)
+        contenu = texte[m.end():fin].strip("\n")
+        contenu = re.sub(r"\n```\s*$", "", contenu).rstrip()
+        n = int(m.group(2))
+        if not 1 <= n <= len(blocs):
+            continue
+        if m.group(1).upper() == "BLOC":
+            remplaces[n] = contenu
+        elif contenu.strip():
+            ajouts.setdefault(n, []).append(contenu)
+    if not remplaces and not ajouts:
+        return None
+    sortie: List[str] = []
+    for n, bloc in enumerate(blocs, 1):
+        nouveau = remplaces.get(n, bloc)
+        if nouveau.strip():
+            sortie.append(nouveau.strip("\n"))
+        sortie.extend(a.strip("\n") for a in ajouts.get(n, []))
+    return "\n\n".join(sortie).strip() + "\n"
