@@ -296,6 +296,7 @@ Les modèles changent souvent : ne jamais coder un nom en dur, passer par `backe
 
 ## 🐛 Bugs notables corrigés en 2026
 - 17/12 (CERFA Composer) : deux gros PDF remplissaient tout le budget de documents, le texte de présentation et le budget de l'utilisateur n'étaient que cités → part équitable par document (`_parts_equitables`, les courts en entier). « Remplir un formulaire / compléter un budget » était classé administratif (checklist générique, formulaire inventé) → rédaction. Limite restante : une tâche terminée ne se relance que par « Refaire » avec une remarque.
+- 18/12 (CERFA Composer, suite) : les sorties des tâches précédentes étaient coupées à 4 000 car. chacune / 10 000 au total — le formulaire ne recevait qu'un quart des textes rédigés → 24 000 au total, part équitable (`_parts_equitables`), la réponse de l'utilisateur sous une tâche n'est jamais tronquée.
 - Génération LLM qui coupait au premier token (stop token vide) ; boucles de thinking sur qwen3.6+ (`think=False` natif).
 - Analyse de projet vide (accolades doublées dans un prompt non-f-string ; appel Ollama synchrone qui gelait l'API ; modèle supprimé → 404 silencieux).
 - Création des tâches suggérées qui relançait toute l'analyse ; veilles suggérées jamais planifiées ; veilles récurrentes dupliquées toutes les 15 min.

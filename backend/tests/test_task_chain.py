@@ -137,3 +137,30 @@ def test_handlers_branches_sur_le_contexte_amont():
                     UnifiedOrchestrator._handle_administrative,
                     UnifiedOrchestrator._handle_code_generation):
         assert "build_upstream_context" in inspect.getsource(handler), handler.__name__
+
+
+@pytest.mark.asyncio
+async def test_long_texte_amont_repris_en_entier(client, auth_headers, db_session):
+    """18/12, CERFA : les textes rédigés (16 000 car.) étaient coupés à 4 000
+    avant d'arriver à la tâche qui remplit le formulaire."""
+    project_id = await _projet(client, auth_headers)
+    textes = Task(project_id=project_id, title="Rédiger les textes", task_type=TaskType.DOCUMENT_WRITING,
+                  status=TaskStatus.COMPLETED, generated_code="a" * 15990 + " FIN-TEXTES",
+                  user_notes="Reprends le nom du festival.")
+    budget = Task(project_id=project_id, title="Budget", task_type=TaskType.DOCUMENT_WRITING,
+                  status=TaskStatus.COMPLETED, generated_code="b" * 7000 + " FIN-BUDGET")
+    remplir = Task(project_id=project_id, title="Remplir", task_type=TaskType.DOCUMENT_WRITING,
+                   status=TaskStatus.CREATED)
+    db_session.add_all([textes, budget, remplir])
+    await db_session.flush()
+    await db_session.execute(insert(task_dependencies), [
+        {"task_id": remplir.id, "depends_on_id": d.id} for d in (textes, budget)])
+    await db_session.flush()
+
+    contexte = await build_upstream_context(db_session, remplir)
+    assert "FIN-TEXTES" in contexte and "FIN-BUDGET" in contexte
+
+    # Trop long pour le budget : le résultat est coupé, jamais la réponse de l'utilisateur
+    court = await build_upstream_context(db_session, remplir, max_chars=6000)
+    assert "(tronqué)" in court
+    assert "Reprends le nom du festival." in court
