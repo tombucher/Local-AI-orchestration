@@ -62,6 +62,15 @@ def _slug(text: str, max_length: int = 60) -> str:
     return re.sub(r"[\s_-]+", "-", text).strip("-")[:max_length] or "sans-titre"
 
 
+def _texte_du_document(task: Task) -> str:
+    """Un document demandé en toutes lettres part tel quel (il sera mis en page) : pas
+    de second titre au-dessus du sien. Les autres gardent le titre de leur tâche."""
+    texte = task.generated_code.strip()
+    if (task.task_metadata or {}).get("titre_propre") and texte.startswith("# "):
+        return texte + "\n"
+    return f"# {task.title}\n\n{texte}\n"
+
+
 def _veille_markdown(task: Task, results: List[VeilleResult]) -> str:
     lines = [f"# {task.title}", ""]
     if (task.generated_code or "").strip():
@@ -157,7 +166,7 @@ async def collect_project_files(db: AsyncSession, project: Project) -> ProjectFi
             rang += 1
             files.documents.append(ProducedFile(
                 f"documents/{rang:02d}-{_slug(task.title)}.md",
-                f"# {task.title}\n\n{task.generated_code.strip()}\n", task.id, task.title, "document"))
+                _texte_du_document(task), task.id, task.title, "document"))
 
     files.coherence = renommes + check_coherence(
         {f.path: f.content for f in files.code if not f.path.startswith(DOSSIER_ANNEXES)})

@@ -129,6 +129,15 @@ export const TaskResultPanel = ({
             <h2 className="font-display text-xl text-ink">Contenu généré</h2>
             {canEdit && <EditButton onClick={onStartEditing} />}
           </div>
+          {/* Le code refait les additions des tableaux : ce qui reste faux est dit ici */}
+          {(task.metadata?.controles?.length ?? 0) > 0 && (
+            <div className="mb-4 bg-warning/5 border border-warning/30 p-4 text-sm">
+              <p className="text-warning font-medium">Des totaux à vérifier avant de t'en servir</p>
+              <ul className="mt-1 ml-4 list-disc text-ink-soft">
+                {(task.metadata.controles as string[]).map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            </div>
+          )}
           <MarkdownViewer content={task.generated_code || ''} />
         </Card>
       </div>

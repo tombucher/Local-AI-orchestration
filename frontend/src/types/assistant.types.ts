@@ -15,6 +15,16 @@ export interface JourneeAssistant {
   lue_par_le_modele: boolean;
 }
 
+/** Un document que l'IA rédige ou a rédigé, suivi dans la conversation */
+export interface DocumentPrepare {
+  tache_id: number;
+  titre: string;
+  statut: string;
+  /** Ce qu'il reste à compléter, et les additions encore fausses */
+  points: string[];
+  erreurs: string[];
+}
+
 export interface PropositionAssistant {
   id: number;
   project_id: number;
@@ -32,6 +42,9 @@ export interface PropositionAssistant {
   tache_preparee_id: number | null;
   /** Où est rangé ce que l'IA a préparé (chemin sur le Mac ou onglet Production) */
   ou_trouver?: string | null;
+  documents?: DocumentPrepare[];
+  /** Avant « Vas-y » : les documents qui seront écrits */
+  a_ecrire?: string[];
   bilan: Bilan | null;
 }
 

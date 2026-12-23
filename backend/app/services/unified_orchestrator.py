@@ -1071,7 +1071,9 @@ RULES:
         consigne = (task.llm_prompt or '').strip()
         brief = "\n\n".join(p for p in (f"{task.title}", brief_without_checklist(task.description), consigne) if p)
         plan = [s['name'] for s in sections] if (metadata.get('sections') or len(items) >= 2) else []
+        suivi: dict = {}
         document = await self.doc_generator.write_deliverable(
+            suivi=suivi,
             project_name=project.name,
             project_description=project.description,
             brief=brief,
@@ -1089,6 +1091,13 @@ RULES:
                 "Paramètres, ou précise la description de la tâche."
             )
         task.generated_code = document
+        # Les additions encore fausses se montrent (page de la tâche, café) ; les
+        # autres documents qu'il demande dans sa réponse ont chacun leur tâche
+        task.task_metadata = {**(task.task_metadata or {}), "controles": suivi.get("erreurs") or []}
+        if suivi.get("a_part"):
+            from app.services import documents_a_part
+            crees = await documents_a_part.creer(self.db, task, suivi["a_part"], task.user_notes)
+            logger.info(f"📄 Task {task.id}: {len(crees)} document(s) à rédiger à part")
 
     async def _handle_funding_search(self, task: Task) -> None:
         """Gère la recherche de financements (appels à projets, résidences, subventions).

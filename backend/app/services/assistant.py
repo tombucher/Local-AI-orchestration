@@ -641,11 +641,13 @@ async def preparer(db: AsyncSession, user_id: int, proposition_id: int) -> Task:
             paroles = [m["texte"] for m in (journee.fil or []) if m.get("role") == "tom"][-4:] if journee else []
             if paroles:
                 description += "\n\nCe qu'il a dit à l'assistant ce matin :\n" + "\n".join(f"- {p}" for p in paroles)
+        # Le titre devient le nom du fichier : « Rapport financier 2025 », sans préfixe
+        action = proposition.source == "action" and bool(proposition.geste)
         tache = Task(
             project_id=proposition.project_id,
-            title=f"Préparé par l'assistant : {proposition.geste if proposition.source == 'action' and proposition.geste else consigne}"[:255],
+            title=(proposition.geste if action else f"Préparé par l'assistant : {consigne}")[:255],
             description=description, task_type=TaskType.DOCUMENT_WRITING, status=TaskStatus.READY,
-            task_metadata={"assistant": True, "proposition_id": proposition.id},
+            task_metadata={"assistant": True, "proposition_id": proposition.id, "titre_propre": action},
         )
         db.add(tache)
         await db.flush()

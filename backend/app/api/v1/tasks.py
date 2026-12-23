@@ -556,6 +556,7 @@ async def _generate_code_background(task_id: int):
             await db.commit()
 
             logger.info(f"✅ Background generation completed for task {task_id}")
+            suite = await _documents_a_suivre(db, task)
 
         except Exception as e:
             logger.error(f"❌ Error in background generation for task {task_id}: {e}", exc_info=True)
@@ -569,6 +570,26 @@ async def _generate_code_background(task_id: int):
                 await db.commit()
             except Exception as commit_error:
                 logger.error(f"Failed to rollback task status: {commit_error}")
+                return
+            suite = await _documents_a_suivre(db, task)   # un échec ne bloque pas les autres documents
+
+    # Les documents demandés à part, l'un après l'autre : un seul gros travail à la fois
+    for suivant in suite:
+        async with async_session_maker() as db:
+            tache = await db.get(Task, suivant)
+            if tache is None or tache.status != TaskStatus.READY:
+                continue   # lancée ou annulée entre-temps
+            tache.status = TaskStatus.GENERATING
+            tache.started_at = datetime.now(timezone.utc)
+            await db.commit()
+        await _generate_code_background(suivant)
+
+
+async def _documents_a_suivre(db: AsyncSession, task: Task) -> List[int]:
+    if task.status == TaskStatus.CANCELLED:
+        return []
+    from app.services.documents_a_part import liees
+    return [t.id for t in await liees(db, task) if t.status == TaskStatus.READY]
 
 
 @router.post("/{task_id}/generate", response_model=TaskResponse)

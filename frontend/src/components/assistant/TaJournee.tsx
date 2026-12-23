@@ -11,9 +11,10 @@ import { Bot, CalendarPlus, Clock, Loader2, Send, Sparkles, User } from 'lucide-
 import toast from 'react-hot-toast';
 import { assistantApi } from '../../services/assistantApi';
 import { tasksService } from '../../services/tasks';
+import { usePolling } from '../../hooks/usePolling';
 import { MarkdownViewer } from '../tasks/taskTypeUtils';
 import {
-  Aujourdhui, Bilan, CreneauAInscrire, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
+  Aujourdhui, Bilan, CreneauAInscrire, DocumentPrepare, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
 } from '../../types/assistant.types';
 
 const champ = 'w-full px-3 py-2 border border-ink-line bg-paper text-sm focus:border-accent focus:outline-none';
@@ -151,6 +152,39 @@ const CarteProposition = ({ p, occupe, onRepondre }: { p: PropositionAssistant; 
   );
 };
 
+const enCours = (d: DocumentPrepare) => ['ready', 'generating'].includes(d.statut.toLowerCase());
+
+/** Où en est chaque document, et ce qu'il attend de lui : il répond ici, sans ouvrir la tâche */
+const DocumentsPrepares = ({ documents }: { documents: DocumentPrepare[] }) => (
+  <ul className="mt-3 space-y-3">
+    {documents.map((d) => (
+      <li key={d.tache_id} className="text-sm">
+        <span className="flex items-baseline gap-2">
+          {d.statut.toLowerCase() === 'generating'
+            ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin self-center" />
+            : enCours(d) ? <Clock className="w-3.5 h-3.5 shrink-0 self-center text-ink-faint" /> : null}
+          <Link to={`/tasks/${d.tache_id}`} className="text-accent hover:underline">{d.titre}</Link>
+          <span className="text-xs text-ink-faint">
+            {d.statut.toLowerCase() === 'generating' ? "en cours d'écriture"
+              : d.statut.toLowerCase() === 'ready' ? 'ensuite'
+              : d.statut.toLowerCase() === 'failed' ? "n'a pas abouti"
+              : d.erreurs.length > 0 ? 'écrit, des totaux à vérifier'
+              : d.points.length > 0 ? `écrit, ${d.points.length} point${d.points.length > 1 ? 's' : ''} à compléter` : 'prêt'}
+          </span>
+        </span>
+        {!enCours(d) && d.erreurs.length + d.points.length > 0 && (
+          <ul className="mt-1 ml-4 list-disc text-ink-soft space-y-0.5">
+            {[...d.erreurs, ...d.points].map((p) => <li key={p}>{p}</li>)}
+          </ul>
+        )}
+      </li>
+    ))}
+    {documents.some((d) => !enCours(d) && d.points.length > 0) && (
+      <li className="text-xs text-ink-faint">Réponds ici : je reprendrai le document avec tes réponses.</li>
+    )}
+  </ul>
+);
+
 const CarteAction = ({ p, occupe, onRepondre, onLancee }: {
   p: PropositionAssistant; occupe: boolean; onRepondre: Repondre; onLancee: () => void;
 }) => {
@@ -170,17 +204,19 @@ const CarteAction = ({ p, occupe, onRepondre, onLancee }: {
   };
   return (
     <div className="mt-3 border border-accent p-4">
-      <p className="kicker flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" /> Je peux m'en occuper</p>
-      <p className="mt-1 text-ink">{p.geste}</p>
+      <p className="kicker flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" />
+        {!p.tache_preparee_id ? "Je peux m'en occuper" : p.documents?.some(enCours) ? "Je m'en occupe" : "C'est écrit"}
+      </p>
+      {!p.tache_preparee_id && (p.a_ecrire?.length ?? 0) > 0 ? (
+        <ul className="mt-1 ml-4 list-disc text-ink">{p.a_ecrire!.map((t) => <li key={t}>{t}</li>)}</ul>
+      ) : !p.documents?.length && <p className="mt-1 text-ink">{p.geste}</p>}
       <p className="mt-1 text-xs text-ink-faint">
         Pour toi : ~{enHeures(p.duree_corrigee_min)} de relecture
         {p.projet && <> · <Link to={`/projects/${p.project_id}`} className="hover:text-accent">{p.projet}</Link></>}
       </p>
       {p.tache_preparee_id ? (
         <div className="mt-3">
-          <Link to={`/tasks/${p.tache_preparee_id}`} className="inline-block text-sm text-accent hover:underline">
-            {p.ou_trouver ? "Voir ce que l'IA a préparé" : "Voir ce que l'IA prépare"}
-          </Link>
+          <DocumentsPrepares documents={p.documents ?? []} />
           {p.ou_trouver && (
             <p className="mt-1 text-xs text-ink-soft break-all">
               Où le retrouver : <code>{p.ou_trouver}</code>
@@ -204,7 +240,7 @@ const CarteAction = ({ p, occupe, onRepondre, onLancee }: {
 /** Reprendre un travail déjà préparé, dans la même tâche (11/12 : l'assistant en créait une autre) */
 const CarteReprise = ({ r, onLancee }: { r: NonNullable<MessageAssistant['refaire']>; onLancee: () => void }) => {
   const [attente, setAttente] = useState(false);
-  const enCours = ['ready', 'generating'].includes(r.statut.toLowerCase());
+  const reparti = ['ready', 'generating'].includes(r.statut.toLowerCase());
   const refaire = async () => {
     setAttente(true);
     try {
@@ -223,7 +259,7 @@ const CarteReprise = ({ r, onLancee }: { r: NonNullable<MessageAssistant['refair
       <p className="kicker flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" /> Reprendre</p>
       <p className="mt-1 text-ink">{r.titre}</p>
       <p className="mt-1 text-xs text-ink-faint">Avec ce que tu as écrit sous la tâche et ici</p>
-      {enCours ? (
+      {reparti ? (
         <Link to={`/tasks/${r.tache_id}`} className="mt-3 inline-block text-sm text-accent hover:underline">Voir où ça en est</Link>
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -336,6 +372,10 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   }, []);
 
   useEffect(() => { charger(); }, [charger]);
+  // Un document s'écrit : la conversation le montre avancer, sans recharger la page
+  const auTravail = !!etat?.fil.some((m) => m.action?.documents?.some(enCours)
+    || ['ready', 'generating'].includes(m.refaire?.statut.toLowerCase() ?? ''));
+  usePolling(charger, 6000, { enabled: auTravail && !attente, immediate: false });
   useEffect(() => { bas.current?.scrollIntoView({ block: 'nearest' }); }, [etat?.fil.length, attente]);
 
   const parler = async (corps: { texte?: string; reponse?: ReponseAssistant | 'sans_suite'; proposition_id?: number }) => {

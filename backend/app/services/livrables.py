@@ -13,7 +13,7 @@ pour qu'ils soient lisibles, testables et cohérents entre eux.
 
 import re
 from datetime import datetime, timezone
-from typing import Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 _PARIS = ZoneInfo("Europe/Paris")
@@ -51,11 +51,20 @@ de « nous restons à votre disposition », pas de rappel de ce que le lecteur s
 - Devis, budget, planning, grille : un tableau Markdown avec des lignes, des quantités, des \
 montants ou des dates, et un total. Quand une donnée manque (taux horaire, nom, SIRET, délai), \
 écris [À COMPLÉTER : ce qui manque] à l'endroit exact, puis liste ces points à la fin sous le \
-titre « À compléter par toi ».
+titre « À compléter par toi ». Cinq points au plus, ceux qui bloquent vraiment ; ce que ses documents \
+ou ses réponses disent déjà n'en est pas un.
+- Budget et comptes : reprends les montants de ses documents, au bon poste et dans la bonne colonne \
+(charges / produits). Un sous-compte (601, 6516, « dont… ») est déjà compris dans son poste (60, 64) : \
+donne le poste et son détail, n'additionne que les postes. Refais chaque total. Une cause, une nature \
+de dépense ou une comparaison ne se devine pas : écris-la seulement si un document la donne.
+- Le document ne contient QUE ce que ses destinataires liront. Ni offre de service (« je peux aussi… »), \
+ni commentaire sur ton travail, ni « Tom confirme » : tes questions vont dans « À compléter par toi ».
 - Longueur : celle qu'il faut pour que le document soit utilisable. Un mémoire technique ou une \
 réponse à un appel d'offres fait plusieurs pages ; une note tient en une.
 - Markdown, en français. Parle à la place de l'auteur du projet (« je » pour un indépendant, \
-« nous » pour une structure), jamais « le prestataire »."""
+« nous » pour une structure), jamais « le prestataire ». Exception : un contrat, une convention ou un \
+accord désigne d'abord les parties (« Entre les soussignés… ci-après « le Prestataire » … « le Client » ») \
+puis n'emploie que ces termes, à la troisième personne."""
 
 SYSTEME_LIVRABLE = (
     "Tu rédiges pour un créateur indépendant (art numérique, graphisme, tech) les documents "
@@ -122,7 +131,33 @@ def prompt_verification(*, brief: str, feedback: str, precedente: str) -> str:
             "précédente si chacune est VRAIMENT appliquée (un montant, une phrase, une ligne de "
             "tableau qui le montre), en tenant compte de la date du jour. Liste seulement celles qui "
             "ne le sont pas, une par ligne : « - ce qu'il a demandé → ce qu'il faut changer, où ». "
-            "Pas d'introduction, pas de commentaire. Si tout est appliqué, réponds seulement RIEN.")
+            "Pas d'introduction, pas de commentaire. Si tout est appliqué, réponds seulement RIEN.\n\n"
+            "Et s'il demande un AUTRE document que celui-ci (ce document est un point, une note, une liste, et il "
+            "répond « tu peux faire le rapport financier », « mets à jour le budget »), chacun sera rédigé à part, "
+            "dans son propre fichier. Ajoute alors une ligne par document, même si la version précédente l'avait "
+            "glissé dans le texte :\n"
+            f"{A_PART} : titre court du document | ce qu'il doit contenir, avec ses consignes et ses chiffres\n"
+            "Une correction de CE document n'est pas un autre document.")
+
+
+# 23/12 : à « tu peux faire le rapport financier 25 », répondu sous un état des lieux,
+# l'outil ajoutait le rapport et un budget au milieu de l'état des lieux. Rien n'était
+# utilisable. Un document à remettre = un fichier.
+A_PART = "DOCUMENT À PART"
+_A_PART = re.compile(r"^[\s*_-]*DOCUMENT [ÀA] PART[\s*_]*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+MAX_A_PART = 4
+
+
+def documents_a_part(texte: Optional[str]) -> Tuple[str, List[dict]]:
+    """Sépare les documents à rédiger à part du reste de la vérification."""
+    texte = re.sub(r"<think>.*?</think>", "", texte or "", flags=re.DOTALL)
+    trouves: List[dict] = []
+    for ligne in _A_PART.findall(texte):
+        titre, _, consigne = ligne.partition("|")
+        titre = titre.strip(" *_`«»\"").removesuffix(".md").strip()
+        if len(titre) >= 4 and titre.lower() not in {d["titre"].lower() for d in trouves}:
+            trouves.append({"titre": titre[:120], "consigne": consigne.strip() or titre})
+    return _A_PART.sub("", texte).strip(), trouves[:MAX_A_PART]
 
 
 def nettoyer_verification(texte: Optional[str]) -> Optional[str]:
@@ -231,7 +266,8 @@ def _titre_du_bloc(bloc: str) -> str:
 
 def prompt_correction(*, brief: str, feedback: str, blocs: Sequence[str],
                       pas_encore_applique: Optional[str] = None,
-                      documents: Optional[str] = None, upstream: Optional[str] = None) -> str:
+                      documents: Optional[str] = None, upstream: Optional[str] = None,
+                      a_part: Sequence[dict] = ()) -> str:
     """Le modèle reçoit le document découpé en blocs numérotés et ne renvoie que
     ceux qu'il faut changer pour appliquer les remarques de Tom."""
     numerotes = "\n\n".join(f"@@ BLOC {i}\n{b.strip()}" for i, b in enumerate(blocs, 1))
@@ -245,6 +281,11 @@ def prompt_correction(*, brief: str, feedback: str, blocs: Sequence[str],
     if pas_encore_applique:
         parties.append(_bloc("Ce que le document n'applique pas encore — à corriger en priorité",
                              pas_encore_applique))
+    if a_part:
+        parties.append(_bloc("Rédigés à part, dans leur propre fichier",
+                             "\n".join(f"- {d['titre']}" for d in a_part)
+                             + "\nNe les écris pas ici, ni en entier ni en résumé chiffré. Si le document actuel en "
+                               "contient déjà une version, supprime ces blocs. Cite-les seulement par leur titre."))
     parties.append(REGLES_LIVRABLE)
     parties.append(
         "\n\nTom demande une nouvelle version. Ne réécris PAS tout le document : renvoie seulement "
@@ -252,12 +293,46 @@ def prompt_correction(*, brief: str, feedback: str, blocs: Sequence[str],
         "Pour chacun, une ligne « @@ BLOC n » (son numéro) puis le bloc complet corrigé, titre "
         "compris. Pour ajouter un bloc nouveau, une ligne « @@ APRÈS n » puis le bloc. Pour "
         "supprimer un bloc, « @@ BLOC n » suivi de rien. Les blocs que tu ne renvoies pas restent "
-        "tels quels, mot pour mot. Rien d'autre : pas d'introduction, pas de commentaire."
+        "tels quels, mot pour mot. Rien d'autre : pas d'introduction, pas de commentaire.\n"
+        "Après tes corrections, le document doit se tenir d'un bout à l'autre : supprime ou corrige aussi "
+        "les blocs que ses réponses rendent faux ou inutiles (une question à laquelle il a répondu, une "
+        "étape déjà faite, une proposition devenue sans objet). Les numéros de blocs sont ton outil de "
+        "travail : ne les écris jamais dans le texte, nomme une partie par son titre."
     )
     return "".join(parties)
 
 
+def prompt_calculs(*, blocs: Sequence[str], erreurs: Sequence[str], brief: str, feedback: Optional[str] = None,
+                   documents: Optional[str] = None) -> str:
+    """Le code a refait les additions : le modèle corrige les blocs faux."""
+    numerotes = "\n\n".join(f"@@ BLOC {i}\n{b.strip()}" for i, b in enumerate(blocs, 1))
+    return (_bloc("La demande", brief[:3000])
+            + ((documents.strip() + "\n\n") if documents else "")
+            + _bloc("Ce que Tom a dit (fait autorité)", feedback)
+            + _bloc("Le document, découpé en blocs numérotés", numerotes)
+            + _bloc("Erreurs de calcul trouvées par l'outil, qui a refait les additions (elles sont exactes)",
+                    "\n".join(f"- {e}" for e in erreurs))
+            + "Corrige ces erreurs. Repars des montants de ses documents et de ses consignes : une ligne est "
+            "peut-être au mauvais endroit, comptée deux fois (un sous-compte est déjà compris dans son poste) ou "
+            "un total mal fait. N'invente aucun montant pour tomber juste. S'il veut un budget équilibré, ajuste "
+            "les lignes qu'il a désignées jusqu'à ce que charges = produits, au même total. Pose l'addition avant "
+            "d'écrire un total. Corrige aussi les phrases qui citent un montant changé.\n"
+            "Renvoie seulement les blocs corrigés : une ligne « @@ BLOC n » puis le bloc complet, titre compris. "
+            "Rien d'autre.")
+
+
 _MARQUE = re.compile(r"^\s*@@\s*(BLOC|APR[ÈE]S)\s+(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+_RENVOI = re.compile(r"(?:@@\s*)?\bBLOC(\s+APR[ÈE]S)?\s+(\d+)\b", re.IGNORECASE)
+
+
+def _sans_numeros(texte: str, titres: Dict[Tuple[bool, int], str]) -> str:
+    """« voir BLOC APRÈS 13 » (23/12, dans un document rendu à Tom) → « voir « Rapport financier » »."""
+    def nommer(m: re.Match) -> str:
+        titre = titres.get((bool(m.group(1)), int(m.group(2))))
+        return f"« {titre} »" if titre else "plus bas"
+    return re.sub(r"\b(au|du) «", lambda m: {"au": "à", "du": "de"}[m.group(1)] + " «", _RENVOI.sub(nommer, texte))
 
 
 def appliquer_corrections(blocs: Sequence[str], reponse: Optional[str]) -> Optional[str]:
@@ -282,10 +357,16 @@ def appliquer_corrections(blocs: Sequence[str], reponse: Optional[str]) -> Optio
             ajouts.setdefault(n, []).append(contenu)
     if not remplaces and not ajouts:
         return None
+    def titre(bloc: str) -> str:
+        premiere = bloc.strip().split("\n", 1)[0].strip()
+        return premiere.lstrip("# ").strip("* ") if _TITRE.match(premiere) else ""
+
+    titres = {(False, n): titre(remplaces.get(n, b)) for n, b in enumerate(blocs, 1)}
+    titres.update({(True, n): titre(a[0]) for n, a in ajouts.items()})
     sortie: List[str] = []
     for n, bloc in enumerate(blocs, 1):
-        nouveau = remplaces.get(n, bloc)
+        nouveau = _sans_numeros(remplaces[n], titres) if n in remplaces else bloc
         if nouveau.strip():
             sortie.append(nouveau.strip("\n"))
-        sortie.extend(a.strip("\n") for a in ajouts.get(n, []))
+        sortie.extend(_sans_numeros(a.strip("\n"), titres) for a in ajouts.get(n, []))
     return "\n\n".join(sortie).strip() + "\n"

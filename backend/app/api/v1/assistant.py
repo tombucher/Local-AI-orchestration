@@ -17,6 +17,8 @@ from app.models.user import User
 from app.services import assistant
 from app.services import assistant_conversation as conversation
 from app.services import cafe, calendrier
+from app.services.controles import points_a_completer
+from app.services.documents_a_part import liees
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -33,6 +35,15 @@ class Journee(BaseModel):
     envie: Optional[str]
     contraintes: List[str]
     lue_par_le_modele: bool   # faux : texte écrit mais modèle indisponible, temps par défaut
+
+
+class DocumentPrepare(BaseModel):
+    """Un document que l'IA rédige ou a rédigé : la conversation montre où il en est"""
+    tache_id: int
+    titre: str
+    statut: str
+    points: List[str] = []    # ce qu'il reste à lui demander
+    erreurs: List[str] = []   # additions encore fausses, trouvées par le code
 
 
 class Proposition(BaseModel):
@@ -52,6 +63,8 @@ class Proposition(BaseModel):
     tache_preparee_id: Optional[int]
     bilan: Optional[str]
     ou_trouver: Optional[str] = None   # où est rangé ce que l'IA a préparé
+    documents: List[DocumentPrepare] = []
+    a_ecrire: List[str] = []           # avant « Vas-y » : les documents annoncés
 
 
 class Reprise(BaseModel):
@@ -151,7 +164,17 @@ def _journee(j: JourneeAssistant) -> Journee:
                    lue_par_le_modele=not j.texte or analyse.get("mode") == "modele")
 
 
-async def _proposition(db: AsyncSession, p: Optional[PropositionAssistant], facteur: float) -> Optional[Proposition]:
+async def _documents(db: AsyncSession, tache_id: Optional[int]) -> List[DocumentPrepare]:
+    tache = await db.get(Task, tache_id) if tache_id else None
+    if tache is None:
+        return []
+    return [DocumentPrepare(tache_id=t.id, titre=t.title.replace("Préparé par l'assistant : ", ""), statut=t.status.value,
+                            points=points_a_completer(t.generated_code), erreurs=(t.task_metadata or {}).get("controles") or [])
+            for t in [tache, *await liees(db, tache)]]
+
+
+async def _proposition(db: AsyncSession, p: Optional[PropositionAssistant], facteur: float,
+                       a_ecrire: Optional[List[dict]] = None) -> Optional[Proposition]:
     if p is None:
         return None
     projet = await db.get(Project, p.project_id)
@@ -162,6 +185,8 @@ async def _proposition(db: AsyncSession, p: Optional[PropositionAssistant], fact
         reponse=p.reponse, tache_preparee_id=p.tache_preparee_id, bilan=p.bilan,
         ou_trouver=await boite_projets.ou_trouver(db, projet, p.tache_preparee_id)
         if projet is not None and p.tache_preparee_id else None,
+        documents=await _documents(db, p.tache_preparee_id),
+        a_ecrire=[d["titre"] for d in a_ecrire or []],
     )
 
 
@@ -188,7 +213,7 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
             role=m["role"], texte=m["texte"], at=m.get("at"),
             proposition=await _proposition(db, await db.get(PropositionAssistant, m["proposition_id"]), facteur)
             if m.get("proposition_id") else None,
-            action=await _proposition(db, await db.get(PropositionAssistant, m["action_id"]), facteur)
+            action=await _proposition(db, await db.get(PropositionAssistant, m["action_id"]), facteur, m.get("documents"))
             if m.get("action_id") else None,
             refaire=await _reprise(db, m),
         ))
@@ -304,7 +329,8 @@ async def parler(entree: EntreeParler, current_user: User = Depends(get_current_
                  db: AsyncSession = Depends(get_db)):
     """Un tour de conversation : ce qu'il écrit, ou le bouton cliqué sous une proposition."""
     try:
-        await conversation.parler(db, current_user.id, entree.texte, entree.reponse, entree.proposition_id)
+        journee = await conversation.parler(db, current_user.id, entree.texte, entree.reponse, entree.proposition_id)
+        a_lancer = getattr(journee, "a_lancer", None)
     except LookupError as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e))
     except ValueError as e:
@@ -318,6 +344,9 @@ async def parler(entree: EntreeParler, current_user: User = Depends(get_current_
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Le modèle local ne répond pas (Ollama est-il lancé ?). Ton message n'est pas perdu : renvoie-le.")
     await db.commit()
+    if a_lancer:
+        from app.api.v1.tasks import generate_task_code
+        await generate_task_code(a_lancer, current_user, db)
     return await _aujourdhui(db, current_user.id)
 
 

@@ -71,11 +71,21 @@ LIBELLES_BOUTONS = {
 }
 
 
+MAX_DOCUMENTS = 4
+
+
 class PropositionTour(BaseModel):
     projet_id: int
     geste: str = Field(description="Le geste concret, une phrase")
     duree_min: int = Field(description="Durée du geste pour lui, en minutes")
     raison: str = Field(description="Pourquoi maintenant, une phrase")
+
+
+class DocumentTour(BaseModel):
+    titre: str = Field(description="Le nom du document tel qu'il sera remis (« Rapport financier 2025 »)",
+                       json_schema_extra={"maxLength": 90})
+    consigne: str = Field(description="Ce qu'il doit contenir, et de quels fichiers partir",
+                          json_schema_extra={"maxLength": 600})
 
 
 class ActionTour(BaseModel):
@@ -84,6 +94,15 @@ class ActionTour(BaseModel):
                        json_schema_extra={"maxLength": 90})
     consigne: str = Field(description="Ta consigne de travail détaillée : ce que tu vas préparer, pour qui, sous quelle forme")
     relecture_min: int = Field(description="Le temps qu'il lui faudra pour relire, en minutes")
+    documents: List[DocumentTour] = Field(
+        default_factory=list, description="S'il faut un ou plusieurs documents à remettre : un élément par document, 4 au plus, chacun aura "
+                    "son fichier. Seulement ceux qui manquent. Liste vide pour un autre travail (note, questions, code).",
+        json_schema_extra={"maxItems": MAX_DOCUMENTS})
+
+    @field_validator("documents", mode="before")
+    @classmethod
+    def _documents(cls, v):
+        return (v or [])[:MAX_DOCUMENTS]
 
 
 class Tour(BaseModel):
@@ -112,6 +131,7 @@ class Tour(BaseModel):
         return v
 
 SCHEMA_TOUR = Tour.model_json_schema()
+SCHEMA_TOUR["$defs"]["ActionTour"]["required"].append("documents")   # facultatif, le modèle le saute
 # Quand il parle d'un projet dont on a lu le dossier : la réponse peut être des étapes
 MAX_MESSAGE_DOSSIER = 1800
 SORTIE_DOSSIER = 1800
@@ -281,23 +301,65 @@ REPRENDRE = re.compile(r"r[ée]g[ée]n[èée]r|refai|refais|recommenc|reprend|co
                        r"j.ai r[ée]pondu|mes r[ée]ponses|tenir compte|prends? en compte", re.IGNORECASE)
 
 
+# « vasy », « ok vas-y », « oui » : il accepte ce que l'IA vient de proposer. 23/12 : il
+# l'a écrit au lieu de cliquer, et l'assistant a répondu « c'est parti »… sans rien lancer.
+ACCORD = re.compile(r"\W*(?:(?:oui|ok|okay|d.accord|allez|super|parfait|go|bien s[ûu]r|carr[ée]ment)\W*)*"
+                    r"(?:vas[\s-]*y|allez[\s-]*y|fais[\s-]*le|lance(?:[\s-]*le|[\s-]*toi)?|c.est parti|je veux bien)?"
+                    r"\W*(?:merci|stp|s.il te pla[îi]t)?\W*", re.IGNORECASE)
+
+
+def en_lignes(message: str) -> str:
+    """Un point écrit d'une traite (« … : - Rapport : prêt - Budget : à écrire ») → une ligne par document."""
+    if len(re.findall(r"\s- (?=\S[^\n]{2,90}? : )", message)) < 2:
+        return message
+    message = re.sub(r"[ \t]*(?:\n[ \t]*)*\s- (?=\S[^\n]{2,90}? : )", "\n- ", message)
+    # La question de la fin ne fait pas partie du dernier document
+    return re.sub(r"([.!)]) +((?:Je|Tu|On|Dis)\b[^.!?\n]*[.!?])\s*$", r"\1\n\n\2", message)
+
+
+def dit_oui(texte: Optional[str]) -> bool:
+    texte = (texte or "").strip()
+    return bool(texte) and len(texte) <= 40 and bool(ACCORD.fullmatch(texte)) \
+        and not re.fullmatch(r"\W*(?:merci|super|parfait|stp)?\W*(?:merci)?\W*", texte, re.IGNORECASE)
+
+
 async def travaux_du_jour(db: AsyncSession, journee: JourneeAssistant):
-    """Les tâches que l'IA a préparées pour lui aujourd'hui, la plus récente en dernier."""
+    """Les tâches que l'IA a préparées pour lui aujourd'hui, la plus récente en dernier,
+    chacune suivie des documents rédigés à part."""
     from app.models.task import Task
-    return list((await db.execute(
+    from app.services.documents_a_part import liees
+    taches = (await db.execute(
         select(Task).join(PropositionAssistant, PropositionAssistant.tache_preparee_id == Task.id)
         .where(PropositionAssistant.journee_id == journee.id).order_by(PropositionAssistant.id)
-    )).scalars().all())
+    )).scalars().all()
+    tous: List = []
+    for t in taches:
+        tous += [t, *await liees(db, t)]
+    return tous
 
 
 def a_reprendre(texte: Optional[str], travaux: List) -> Optional[object]:
-    """Le travail qu'il demande de reprendre : le dernier rédigé et terminé."""
+    """Le travail qu'il demande de reprendre, ou dont il complète un point : celui dont
+    le titre ou les questions ressemblent le plus à ce qu'il dit, sinon le dernier fini."""
     from app.models.task import TaskStatus, TaskType
-    if not texte or not REPRENDRE.search(texte):
+    from app.services.controles import points_a_completer
+    if not texte:
         return None
     finis = [t for t in travaux if t.task_type == TaskType.DOCUMENT_WRITING
              and t.status in (TaskStatus.COMPLETED, TaskStatus.MANUAL_REVIEW, TaskStatus.FAILED)]
-    return finis[-1] if finis else None
+    if not finis:
+        return None
+    dits = set(boite._mots(texte))
+
+    def repond(t) -> int:
+        return max((len(dits & set(boite._mots(p))) for p in points_a_completer(t.generated_code)), default=0)
+
+    if REPRENDRE.search(texte):
+        return max(enumerate(finis), key=lambda it: (repond(it[1]) + len(dits & set(boite._mots(it[1].title))), it[0]))[1]
+    # Une réponse à une question du document (« l'expert comptable s'appelle… ») ; pas une
+    # nouvelle demande qui lui ressemble (« je voudrais faire le point sur l'AG »)
+    mieux = max(finis, key=repond)
+    return mieux if repond(mieux) >= 2 and "?" not in texte else None
 
 
 def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, str], journee: JourneeAssistant,
@@ -338,7 +400,7 @@ def prompt_systeme(liste: List[Dict], exclus: Dict[int, str], noms: Dict[int, st
 
 {lus}
 
-IL PARLE DE CE PROJET : tu as lu son dossier ci-dessus. Pour savoir où sont ses fichiers, ce qu'ils contiennent ou comment s'en servir (installer, lancer), réponds d'après ces fichiers : donne-lui la réponse elle-même (où sont les fichiers, puis les étapes, une par ligne), pas seulement le nom du document, et dis en une fin de phrase dans quel fichier tu l'as lu. Ne dis JAMAIS que tu n'as pas accès à ses fichiers. Les manipulations (menus, chemins, raccourcis) : UNIQUEMENT celles écrites dans ces fichiers, recopiées telles quelles ; n'en ajoute aucune de mémoire. Si ce qu'il cherche n'y est pas, dis que tu ne le trouves pas dans le projet, sans inventer. Ici le message peut être plus long : chaque étape sur sa propre ligne, numérotée (« 1. … »), avec un vrai retour à la ligne ; les chemins et noms de fichiers entre `accents graves`. Une erreur dans son code : tu as les lignes numérotées, ne les lui redemande pas ; donne la ligne exacte à changer et par quoi, en regardant dans quelle fonction elle se trouve."""
+IL PARLE DE CE PROJET : tu as lu son dossier ci-dessus. Pour savoir où sont ses fichiers, ce qu'ils contiennent ou comment s'en servir (installer, lancer), réponds d'après ces fichiers : donne-lui la réponse elle-même (où sont les fichiers, puis les étapes, une par ligne), pas seulement le nom du document, et dis en une fin de phrase dans quel fichier tu l'as lu. Ne dis JAMAIS que tu n'as pas accès à ses fichiers. Les manipulations (menus, chemins, raccourcis) : UNIQUEMENT celles écrites dans ces fichiers, recopiées telles quelles ; n'en ajoute aucune de mémoire. Si ce qu'il cherche n'y est pas, dis que tu ne le trouves pas dans le projet, sans inventer. Ici le message peut être plus long : chaque étape sur sa propre ligne, numérotée (« 1. … »), avec un vrai retour à la ligne ; les chemins et noms de fichiers entre `accents graves`. S'il demande où il en est ou veut que tout soit prêt : intention = agir. Pars de ce qu'il FAUT remettre (l'ordre du jour, le règlement, la demande), pas de la liste des fichiers ; un document de l'an dernier sans son équivalent cette année (« Rapport financier 2024 ») est à écrire. Dans action_ia.documents, un élément par document qui manque ou qu'il faut mettre à jour. Dans message, le point lui-même : une ligne par document à remettre, CHACUNE SUR SA PROPRE LIGNE commençant par « - » : « - Rapport d'activité 2025 : prêt (`le fichier`) » ou « - Rapport financier 2025 : à écrire, à partir de `le fichier` » ; puis une phrase : « Je les écris ? ». Seul un fichier déposé par lui (« sur son Mac ») peut être « prêt » ; un point, une trame ou un brouillon « écrit par l'outil » ne compte pas : ne le cite pas. Une erreur dans son code : tu as les lignes numérotées, ne les lui redemande pas ; donne la ligne exacte à changer et par quoi, en regardant dans quelle fonction elle se trouve."""
     else:
         consigne_dossier = ""
     return f"""Tu es l'assistant du matin d'un créateur indépendant (art numérique, design graphique, technologie ; associations, édition, enseignement). Vous discutez, en français, en vous tutoyant. Tu l'aides à décider quoi faire, UNE chose à la fois, et tu peux agir pour lui.
@@ -371,6 +433,7 @@ COMMENT FAIRE
 - Quand il a du temps pour lui, propose UN geste sur UN projet de la liste (proposition), qui tient dans son temps, en respectant son envie et son énergie.
 - S'il répond à ta dernière proposition, classe sa réponse dans reponse_a_la_proposition (oui, autre_chose, pas_en_ce_moment = ce projet ne l'intéresse pas ces temps-ci, pas_aujourdhui = il ne veut plus rien faire aujourd'hui) ; sinon null.
 - intention d'abord : « agir » dès que tu peux préparer quelque chose d'utile (c'est le cas le plus fréquent), et alors action_ia est OBLIGATOIRE ; « proposer » remplit proposition ; « question » seulement s'il te manque vraiment une information.
+- Des documents à remettre (dossier, rapport, lettre, budget) : action_ia.documents, un élément par document qui MANQUE. Ne prépare jamais un « état des lieux », un « point » ou un « récapitulatif » : où en sont les choses, c'est à toi de le lui dire, tout de suite, dans message.
 - UNE seule chose par tour : une action OU une proposition OU une question.
 - message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation.{consigne_dossier}"""
 
@@ -383,7 +446,7 @@ async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssis
     paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"]
     evoques = []
     for texte in reversed(paroles[-3:]):
-        evoques = boite.projets_evoques(texte, projets)
+        evoques = boite.projets_evoques(texte, projets) or await boite.projet_par_le_contenu(db, texte, projets)
         if evoques:
             break
     question = " ".join(paroles[-2:])
@@ -561,6 +624,14 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
             await db.flush()
             return journee
 
+    if reponse is None and dit_oui(texte):
+        ouverte = next((p for p in reversed(suspens) if p.source == "action"), None)
+        if ouverte is not None and await a.preparation_en_cours(db, user_id) is None:
+            tache = await lancer_action(db, user_id, ouverte.id)
+            journee.a_lancer = tache.id   # la route lance la génération, comme le bouton
+            await db.flush()
+            return journee
+
     client = client or Client(host=a.settings.OLLAMA_HOST)
     releve = None
     if texte and reponse is None:
@@ -635,6 +706,7 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
         if texte.strip() and texte.strip() not in notes:
             reprise.user_notes = (notes + "\n\n" if notes else "") + f"(dit à l'assistant) {texte.strip()}"
         tour.action_ia = None
+    documents, accord = None, False
     if (tour.action_ia and occupee is None and action_ouverte is None
             and tour.reponse_a_la_proposition != "pas_aujourdhui"):
         act = tour.action_ia
@@ -650,13 +722,21 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
         db.add(action)
         await db.flush()
         action_id = action.id
+        # Un caractère chinois se glisse parfois dans ce qu'écrit le modèle
+        documents = [{k: re.sub(r"[\u3040-\u30ff\u4e00-\u9fff]+", "", v) for k, v in d.model_dump().items()}
+                     for d in act.documents if d.titre.strip()] or None
+        accord = reponse is None and dit_oui(texte)   # il disait oui à une proposition restée sans bouton
 
     message = re.sub(r"(?:le )?projet #(\d+)|#(\d+)",
                      lambda m: noms.get(int(m.group(1) or m.group(2)), m.group(0)), tour.message)
-    await _ajouter(journee, "assistant", message, proposition_id=proposition_id_cree, action_id=action_id,
+    await _ajouter(journee, "assistant", en_lignes(message), proposition_id=proposition_id_cree, action_id=action_id,
+                   documents=documents,
                    refaire_id=reprise.id if reprise is not None else None,
                    refaire_titre=reprise.title.replace("Préparé par l'assistant : ", "")[:120] if reprise is not None else None)
     await db.flush()
+    if accord:
+        journee.a_lancer = (await lancer_action(db, user_id, action_id)).id
+        await db.flush()
     return journee
 
 
@@ -712,9 +792,24 @@ async def lancer_action(db: AsyncSession, user_id: int, proposition_id: int):
         raise PermissionError(f"l'IA prépare déjà « {occupee.title} » : un seul travail à la fois")
     if proposition.reponse is None:
         _appliquer_reponse(proposition, "oui", "")
-    tache = await a.preparer(db, user_id, proposition_id)
     journee = await db.get(JourneeAssistant, proposition.journee_id)
-    await _ajouter(journee, "assistant", "Je m'y mets. Tu trouveras le résultat dans la tâche quand ce sera prêt.")
+    documents = next((m["documents"] for m in journee.fil or []
+                      if m.get("action_id") == proposition.id and m.get("documents")), [])
+    neuve = proposition.tache_preparee_id is None
+    if neuve and documents:
+        # Le premier document est la tâche de l'action, les autres suivent
+        proposition.geste, proposition.ia_peut_preparer = documents[0]["titre"], documents[0]["consigne"]
+    tache = await a.preparer(db, user_id, proposition_id)
+    if neuve:
+        from app.services.documents_a_part import consignes_recentes, creer
+        deja_dit = await consignes_recentes(db, tache.project_id)
+        if deja_dit:
+            tache.description = (tache.description or "") + "\n\nCe qu'il a déjà répondu sur ce projet (à appliquer) :\n" + deja_dit
+        paroles = "\n".join(f"- {m['texte']}" for m in (journee.fil or []) if m.get("role") == "tom")
+        paroles = "\n\n".join(p for p in (deja_dit, paroles) if p)
+        await creer(db, tache, documents[1:], paroles)
+    combien = f"{len(documents)} documents, l'un après l'autre" if len(documents) > 1 else f"« {tache.title} »"
+    await _ajouter(journee, "assistant", f"Je m'y mets : {combien}. Tout s'affichera ici, au fur et à mesure.")
     return tache
 
 

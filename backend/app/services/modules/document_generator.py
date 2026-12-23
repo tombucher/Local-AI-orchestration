@@ -9,6 +9,7 @@ Responsabilités :
 """
 import asyncio
 import logging
+import re
 from typing import Dict, Any, List, Optional
 import ollama
 from app.services.model_registry import (
@@ -152,6 +153,119 @@ class DocumentGeneratorModule:
         model: Optional[str] = None,
         feedback: Optional[str] = None,
         precedente: Optional[str] = None,
+        suivi: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Rédige un livrable, puis le contrôle : jours de la semaine et additions
+        sont vérifiés par le code (23/12). `suivi`, s'il est donné, reçoit
+        « a_part » (les autres documents qu'il demande) et « erreurs » (les calculs
+        encore faux après correction)."""
+        suivi = suivi if suivi is not None else {}
+        budget = await self._reviser_le_budget(brief, feedback, documents, model)
+        if budget:   # les chiffres sont faits par le code, le modèle écrit autour
+            from app.services.budget_revise import consigne, poser
+            brief += consigne(budget)
+            precedente = poser(precedente, budget) if precedente else None
+        document = await self._rediger(
+            project_name=project_name, project_description=project_description, brief=brief, plan=plan,
+            documents=documents, upstream=upstream, model=model, feedback=feedback, precedente=precedente,
+            suivi=suivi,
+        )
+        from app.services.controles import commencer_au_titre
+        document = commencer_au_titre(document or "")
+        if budget:
+            document = poser(document, budget)
+        return await self._controler(document, brief=brief, feedback=feedback, documents=documents,
+                                     model=model, suivi=suivi)
+
+    async def _reviser_le_budget(self, brief: str, feedback: Optional[str], documents: Optional[str],
+                                 model: Optional[str]):
+        """Le budget révisé et calculé, quand c'est ce qu'il demande et que son budget
+        d'origine se lit ; None sinon : la rédaction ordinaire prend le relais."""
+        from app.services import budget_revise as b
+        demande = f"{brief}\n\n{feedback or ''}"
+        budget = b.trouver(documents, demande)
+        if budget is None:
+            return None
+        modele = resolve_model(model or "mistral", "document")
+        messages = [{"role": "user", "content": b.prompt_revision(budget, demande)}]
+        partiel = None
+        for essai in range(4):   # quelques secondes chacun ; le code reconnaît une bonne réponse
+            budget = b.trouver(documents, demande)
+            options = {"temperature": 0.3 if essai else 0, **llm_limits(modele, estimer_tokens(messages[0]["content"]), 1500)}
+            try:
+                brut = await asyncio.to_thread(self.client.chat, model=modele, messages=messages, format=b.SCHEMA,
+                                               options=options, **think_kwargs(modele))
+                log_llm_call("révision d'un budget", modele, options, brut)
+                if b.appliquer(budget, b.Revision.model_validate_json(brut["message"].get("content") or ""), demande):
+                    break
+                if budget.sans_piste and budget.changees:
+                    partiel = budget
+                logger.info(f"🧮 Révision du budget écartée : {(brut['message'].get('content') or '')[:600]}")
+            except Exception as e:
+                logger.warning(f"🧮 Révision du budget impossible : {e}")
+        else:
+            budget = partiel
+        if budget is None:
+            return None
+        logger.info(f"🧮 Budget révisé par le code : {[(budget.lignes[i].libelle, budget.lignes[i].montant) for i in budget.changees]}")
+        return budget
+
+    async def _controler(self, document: str, *, brief: str, feedback: Optional[str], documents: Optional[str],
+                         model: Optional[str], suivi: Dict[str, Any]) -> str:
+        """Le modèle corrige les additions que le code trouve fausses, en trois essais au
+        plus ; on ne garde une correction que si elle laisse moins d'erreurs."""
+        from app.services.cafe import maintenant_paris
+        from app.services.controles import corriger_les_jours, montants_changes_sans_le_dire, verifier_les_calculs
+        from app.services.livrables import SYSTEME_LIVRABLE, appliquer_corrections, decouper_blocs, prompt_calculs
+
+        aujourd_hui = maintenant_paris().date()
+        document = corriger_les_jours(document or "", aujourd_hui)
+        equilibre = bool(re.search(r"[ée]quilibr", f"{brief} {feedback or ''}", re.IGNORECASE))
+
+        def verifier(texte: str) -> List[str]:
+            return montants_changes_sans_le_dire(texte, documents) + verifier_les_calculs(texte, equilibre)
+
+        erreurs = verifier(document)
+        for _ in range(3):
+            if not erreurs:
+                break
+            logger.info(f"🧮 Calculs à corriger : {' | '.join(erreurs)}")
+            blocs = decouper_blocs(document)
+            try:
+                reponse = await asyncio.to_thread(
+                    self._generate_with_llm,
+                    prompt=prompt_calculs(blocs=blocs, erreurs=erreurs, brief=brief, feedback=feedback,
+                                          documents=documents),
+                    model=model or "mistral", max_tokens=6000, system=SYSTEME_LIVRABLE,
+                )
+            except Exception as e:   # le document reste, avec ses erreurs signalées
+                logger.warning(f"🧮 Correction des calculs impossible : {e}")
+                break
+            corrige = appliquer_corrections(blocs, reponse)
+            if not corrige:
+                break
+            corrige = corriger_les_jours(corrige, aujourd_hui)
+            restantes = verifier(corrige)
+            if len(restantes) < len(erreurs):
+                document, erreurs = corrige, restantes
+            else:
+                break   # il n'y arrive pas : signaler plutôt que refaire le même essai
+        suivi["erreurs"] = erreurs
+        return document
+
+    async def _rediger(
+        self,
+        *,
+        project_name: str,
+        project_description: Optional[str],
+        brief: str,
+        plan: List[str],
+        documents: Optional[str],
+        upstream: Optional[str],
+        model: Optional[str],
+        feedback: Optional[str],
+        precedente: Optional[str],
+        suivi: Dict[str, Any],
     ) -> str:
         """Rédige le livrable d'une tâche de rédaction, sans gabarit imposé.
 
@@ -162,7 +276,7 @@ class DocumentGeneratorModule:
         règles exigent du concret, et la longueur n'est plus plafonnée par section.
         """
         from app.services.livrables import (
-            SYSTEME_LIVRABLE, nettoyer_verification, prompt_document, prompt_verification,
+            SYSTEME_LIVRABLE, documents_a_part, nettoyer_verification, prompt_document, prompt_verification,
         )
 
         pas_encore_applique = None
@@ -174,6 +288,7 @@ class DocumentGeneratorModule:
                     prompt=prompt_verification(brief=brief, feedback=feedback, precedente=precedente),
                     model=model or "mistral", max_tokens=1500, system=SYSTEME_LIVRABLE,
                 )
+                verification, suivi["a_part"] = documents_a_part(verification)
                 pas_encore_applique = nettoyer_verification(verification)
                 logger.info(f"🔁 Refaire : {pas_encore_applique or 'tout semble appliqué'}")
             except Exception as e:  # la vérification ne doit pas empêcher de refaire
@@ -189,7 +304,8 @@ class DocumentGeneratorModule:
                         self._generate_with_llm,
                         prompt=prompt_correction(brief=brief, feedback=feedback, blocs=blocs,
                                                  pas_encore_applique=pas_encore_applique,
-                                                 documents=documents, upstream=upstream),
+                                                 documents=documents, upstream=upstream,
+                                                 a_part=suivi.get("a_part") or ()),
                         model=model or "mistral", max_tokens=8000, system=SYSTEME_LIVRABLE,
                     )
                     corrige = appliquer_corrections(blocs, reponse)

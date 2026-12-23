@@ -53,6 +53,13 @@ MAX_FICHIER_CITE = 120000
 VIDES = {
     "projet", "projets", "pour", "avec", "dans", "sans", "mon", "mes", "les", "des", "une", "sur", "est",
     "faire", "fait", "nouveau", "nouvelle", "petit", "petite", "grand", "comment", "quoi", "tous", "tout",
+    # 23/12 : « où nous en sommes » ouvrait le dossier du bulletin « Par Cheux Nous »
+    "nous", "vous", "elle", "elles", "leur", "leurs", "notre", "votre", "cette", "cela", "ceux", "celle", "toute",
+    "toutes", "mais", "donc", "alors", "ainsi", "plus", "moins", "tres", "bien", "vraiment", "encore", "deja",
+    "aussi", "comme", "quand", "point", "sommes", "suis", "etre", "sont", "etait", "sera", "serait", "avoir",
+    "avons", "avez", "peux", "peut", "veux", "voudrais", "souhaite", "souhaiterais", "souhaiterai", "dois", "doit",
+    "faut", "aujourd", "demain", "matin", "soir", "journee", "semaine", "chose", "choses", "entre", "vers", "chez",
+    "apres", "avant", "depuis", "pendant", "situation", "souviens",
 }
 
 
@@ -88,6 +95,34 @@ def projets_evoques(texte: str, projets: Sequence[Project], maximum: int = 2) ->
             scores.append((score, p))
     scores.sort(key=lambda sp: -sp[0])
     return [p for _, p in scores[:maximum]]
+
+
+def _sujets(texte: str) -> set:
+    """Les mots d'un texte ; « AG » et « assemblée générale » sont le même sujet."""
+    mots = set(_mots(texte))
+    if re.search(r"\bAG\b", texte or "") or re.search(r"\bassemblee\s+generale\b", _sans_accents(texte or "")):
+        mots |= {"ag:assemblee", "ag:generale"}
+    return mots - {"assemblee", "generale"}
+
+
+async def projet_par_le_contenu(db: AsyncSession, texte: str, projets: Sequence[Project]) -> List[Project]:
+    """Le projet dont il parle sans le nommer (23/12 : « faire le point sur mon
+    assemblée générale » ne citait pas « Administratif », et le café répondait sans
+    avoir ouvert le dossier). Au moins deux mots de sa phrase, rares chez ses autres
+    projets, dans la description ou les tâches d'un seul ; sinon rien."""
+    from app.models.task import Task
+    dits = _sujets(texte)
+    if not dits or not projets:
+        return []
+    corpus = {p.id: _sujets(f"{p.name} {p.description or ''}") for p in projets}
+    for pid, titre, description in (await db.execute(
+            select(Task.project_id, Task.title, Task.description).where(Task.project_id.in_(list(corpus))))).all():
+        corpus[pid] |= _sujets(f"{titre} {description or ''}")
+    rares = {m for m in dits if 0 < sum(1 for c in corpus.values() if m in c) <= 2}
+    scores = sorted(((len(rares & corpus[p.id]), p) for p in projets), key=lambda sp: -sp[0])
+    if scores[0][0] < 2 or (len(scores) > 1 and scores[1][0] == scores[0][0]):
+        return []
+    return [scores[0][1]]
 
 
 async def projets_de(db: AsyncSession, user_id: int) -> List[Project]:
@@ -167,8 +202,55 @@ def _fichiers_sur_le_disque(dossier: Path) -> List[Path]:
 
 
 _PDF_LUS: dict = {}
-# Les ligatures « ti » mal codées de certains PDF (« prestaOons », « ma4ères », 15/12)
-_LIGATURE_TI = re.compile(r"(?<=[a-zàâçéèêëîïôûù])[O4](?=[a-zàâçéèêëîïôûù])")
+# Les ligatures « ti » mal codées de certains PDF (« prestaOons », « ma4ères », 15/12 ;
+# « LocaGons », « subvenNons », 23/12)
+_LIGATURE_TI = re.compile(r"(?<=[a-zàâçéèêëîïôûù])[O43NG](?=[a-zàâçéèêëîïôûù])")
+
+
+_MONTANT_SEUL = re.compile(r"^\s*-?\d[\d\s\u00a0\u202f]*(?:,\d+)?\s*€?\s*$")
+_POSTE_DE_DROITE = re.compile(r"^\s*7\d\s*-")
+
+
+def _page_de_comptes(page) -> Optional[str]:
+    """Un compte ou un budget en deux colonnes (charges à gauche, produits à droite) :
+    chaque colonne à la suite. None si ce n'en est pas un.
+
+    23/12 : lues ligne à ligne, les colonnes se mélangeaient (« 618 - Documentation
+    (Détailler...) 4 000 € » : ces 4 000 € sont ceux de la Région), et l'outil
+    demandait quel organisme avait versé la ligne « Documentation »."""
+    morceaux = []   # (texte, x, y)
+
+    def visiter(texte, cm, tm, police, taille):
+        if texte and texte.strip():
+            morceaux.append((texte.strip("\n"), tm[4] * cm[0] + tm[5] * cm[2] + cm[4],
+                             tm[4] * cm[1] + tm[5] * cm[3] + cm[5]))
+    entier = page.extract_text(visitor_text=visiter) or ""
+    if not ("CHARGES" in entier and "PRODUITS" in entier):
+        return None
+    haut = next((y for t, _, y in morceaux if t.strip().startswith("CHARGES")), None)
+    droite = [x for t, x, _ in morceaux if _POSTE_DE_DROITE.match(t)]
+    gauche = [x for t, x, _ in morceaux if re.match(r"^\s*6\d\s*-", t)]
+    if haut is None or len(droite) < 3 or len(gauche) < 3 or min(droite) - max(gauche) < 20:
+        return None   # colonnes soudées par le PDF : on garde la lecture ordinaire
+    limite = min(droite) - 2
+    bas = min((y for t, _, y in morceaux if t.strip().startswith("TOTAL DES")), default=None)
+
+    def lignes(choisis):
+        rangs: List[List] = []
+        for t, x, y in choisis:
+            rang = next((r for r in rangs if abs(r[0] - y) <= 4), None)
+            if rang is None:
+                rangs.append([y, t])
+                continue
+            colle = " " if (_MONTANT_SEUL.match(t) and len(t.strip()) > 1) or "€" in rang[1][-2:] or re.match(r"^\d{2,4} -", t) else ""
+            rang[1] += colle + t
+        return [r[1].strip() for r in sorted(rangs, key=lambda r: -r[0]) if r[1].strip()]
+
+    corps = [(t, x, y) for t, x, y in morceaux if y <= haut + 4 and (bas is None or y >= bas - 4)]
+    avant = lignes([m for m in morceaux if m[2] > haut + 4])
+    apres = lignes([m for m in morceaux if bas is not None and m[2] < bas - 4])
+    return "\n".join([*avant, "", "COLONNE DES CHARGES", *lignes([m for m in corps if m[1] < limite]),
+                      "", "COLONNE DES PRODUITS", *lignes([m for m in corps if m[1] >= limite]), "", *apres])
 
 
 def _pdf_en_texte(source) -> Optional[str]:
@@ -177,7 +259,7 @@ def _pdf_en_texte(source) -> Optional[str]:
         import pypdf
         logging.getLogger("pypdf").setLevel(logging.ERROR)
         lecteur = pypdf.PdfReader(source)
-        pages = [(p.extract_text() or "") for p in lecteur.pages[:MAX_PAGES_PDF]]
+        pages = [(_page_de_comptes(p) or p.extract_text() or "") for p in lecteur.pages[:MAX_PAGES_PDF]]
         brut = unicodedata.normalize("NFKC", "\n".join(pages))
         brut = _LIGATURE_TI.sub("ti", brut)
         brut = re.sub(r"[ \t]+", " ", brut)
@@ -434,9 +516,10 @@ async def lire_le_dossier(db: AsyncSession, projet: Project, budget: int = BUDGE
         budget -= len(extrait)
 
     # Les documents d'abord (c'est là qu'on explique), puis l'en-tête du code
-    documents = [(f.path, f.content) for f in produits.documents]
-    documents += [(n, t) for n, t in a_lire if _est_document(n)]
-    ordre = sorted(documents, key=lambda nt: -_pertinence(question, *nt))   # stable : sinon l'ordre du projet
+    # Ce qu'il a déposé avant les brouillons de l'outil (23/12) ; stable : sinon l'ordre du projet
+    ordre = sorted([(n, t) for n, t in a_lire if _est_document(n)], key=lambda nt: -_pertinence(question, *nt))
+    ordre += sorted([(f"{f.path} (écrit par l'outil)", f.content) for f in produits.documents],
+                    key=lambda nt: -_pertinence(question, *nt))
     ordre += [(n, t) for n, t in a_lire if not _est_document(n) and (n, t) not in cites]
     ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
                "\n".join(f.content.splitlines()[:LIGNES_DE_CODE])) for f in produits.code
@@ -502,7 +585,7 @@ def _numerote(texte: str) -> str:
 
 
 async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_code: bool = True,
-                                  budget: int = 10000, deja: Iterable[str] = ()) -> Tuple[str, List[str]]:
+                                  budget: int = 24000, deja: Iterable[str] = ()) -> Tuple[str, List[str]]:
     """Les fichiers du projet pour une tâche qui s'exécute (« il faut que tout lise
     tout », 13/12) : documents des autres tâches, ce qu'il a déposé dans le dossier,
     et l'en-tête du code (sauf pour une tâche de code, qui a déjà tout le code par
@@ -513,10 +596,13 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
     produits = await collect_project_files(db, projet)
     _, deposes = _deposes(projet)
     objet = " ".join(filter(None, (task.title, task.description, task.llm_prompt, task.user_notes)))
-    documents = [(f.path, f.content) for f in produits.documents
+    # Ses documents d'abord : ils font foi. Les textes de l'outil ensuite, présentés
+    # comme des brouillons (23/12 : un budget faux écrit la veille par l'outil avait
+    # autant de poids que le PDF des comptes).
+    documents = [(f"{f.path} (écrit par l'outil)", f.content) for f in produits.documents
                  if f.task_id not in exclues and (avec_code or f.kind != "veille")]
-    documents += [(n, t) for n, t in deposes if _est_document(n)]
-    ordre = sorted(documents, key=lambda nt: -_pertinence(objet, *nt))
+    ordre = sorted([(n, t) for n, t in deposes if _est_document(n)], key=lambda nt: -_pertinence(objet, *nt))
+    ordre += sorted(documents, key=lambda nt: -_pertinence(objet, *nt))
     ordre += [(n, t) for n, t in deposes if not _est_document(n)]
     if avec_code:
         ordre += [(f.path + f" (les {LIGNES_DE_CODE} premières lignes)",
@@ -559,7 +645,9 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
             + (note_deja_la(presents) + "\n\n" if presents else "")
             + "Ce que les autres tâches ont produit et ce qu'il a déposé dans le dossier du projet. "
             "Ils font foi pour ce qui est déjà décidé (règles, noms, structure, choix techniques) : "
-            "reste cohérent avec eux. Un fichier que ta tâche nomme est donné en entier : c'est sa "
+            "reste cohérent avec eux. S'ils se contredisent, « sur son Mac » (déposé par lui) l'emporte "
+            "sur « écrit par l'outil » (un brouillon, qui peut contenir des erreurs), et ce qu'il dit "
+            "l'emporte sur tout. Un fichier que ta tâche nomme est donné en entier : c'est sa "
             "version actuelle, travaille sur son contenu exact, ne dis jamais qu'il te manque.\n\n"
             + "\n\n".join(contenus)), lus + lues
 

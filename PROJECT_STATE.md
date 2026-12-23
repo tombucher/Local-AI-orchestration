@@ -1,12 +1,23 @@
 # 🚀 Orchestrateur IA — état du projet
 
-**Dernière mise à jour : 15 décembre 2026**
+**Dernière mise à jour : 23 décembre 2026**
 
 ## 📝 Ce que fait l'outil
 
 Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numérique + tech. Il **pilote** les projets (fiches `.md` dans des dossiers du Mac, décomposition en tâches, dépendances, priorité, pause et sommeil), **passe à l'action** (génération de code et de documents, veille textuelle, visuelle et appels à projets) et **donne envie de faire** (briefing du matin, ce qui t'attend, prochaine action évidente, relance des projets qui dorment).
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
+
+## 🗓 23 décembre 2026 — le café livre des documents justes (cas réel : une AG)
+
+Tom demande au café « que tous les documents de l'AG soient prêts ». Il reçoit un état des lieux ; trois « Refaire » y empilent un rapport financier et un budget aux totaux faux, « voir BLOC APRÈS 13 » reste dans le texte, et son « vasy » ne lance rien. Ce qui change :
+- **Un document à remettre = une tâche = un fichier.** Le café fait le point dans son message (une ligne par document : prêt / à écrire) et propose les documents manquants (`ActionTour.documents`, 4 au plus). « Vas-y » les rédige l'un après l'autre (`documents_a_part.py`, enchaînement dans `_generate_code_background` ; un échec ne bloque pas les suivants). Une réponse sous une tâche qui demande un autre document crée aussi sa tâche (ligne « DOCUMENT À PART : » de la vérification).
+- **« vasy » écrit vaut le bouton** (`dit_oui`), et ce qu'il a répondu sous les documents récents du projet suit dans les nouveaux (`consignes_recentes`, 14 jours).
+- **La carte du café montre l'avancement** : en cours / ensuite / prêt, les points à compléter et les totaux à vérifier ; rafraîchie toutes les 6 s. Répondre dans la conversation reprend le bon document (`a_reprendre`).
+- **Les calculs sont faits ou vérifiés par le code.** `controles.py` refait les additions des tableaux (postes et sous-comptes, charges = produits), repère un montant changé en silence par rapport au fichier déposé, corrige le nom des jours. Le modèle a trois essais, on arrête dès qu'il ne progresse plus ; ce qui reste faux est dans `task_metadata["controles"]`, affiché dans la tâche et au café.
+- **Réviser un budget** (`budget_revise.py`) : le modèle local n'y arrive pas, même quand on lui montre l'erreur (il inventait des cotisations). Il ne rend plus que les lignes touchées, avec les mots de Tom qui les nomment ; le code vérifie, calcule, équilibre (« un peu » = trois fois moins), pose les tableaux. Une réponse douteuse est redemandée (5 s). S'il n'a pas dit quelles charges baisser, le document le lui demande au lieu de deviner. Limite : lit les budgets en deux colonnes charges / produits du modèle officiel des associations ; les autres passent par la rédaction ordinaire, additions vérifiées.
+- **Lecture** : les PDF de comptes en deux colonnes ne sont plus mélangés (`_page_de_comptes`) ; les fichiers déposés passent avant les brouillons de l'outil ; le café retrouve le projet par son contenu quand son nom n'est pas cité (`projet_par_le_contenu`), et « nous » n'ouvre plus le dossier « Par Cheux Nous ».
+- Essais avec le vrai modèle sur son cas, sans rien enregistrer : rapport financier 2025 en 41 s, zéro erreur ; budget 2026 en 57 à 69 s, équilibré. Reste au modèle : la prose, où il peut encore prêter une cause à un chiffre — à relire.
 
 ## 🗓 14 décembre 2026 — scripts InDesign : les pièges d'ExtendScript ; le café voit les lignes citées
 
