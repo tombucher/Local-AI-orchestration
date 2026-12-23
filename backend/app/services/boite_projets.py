@@ -584,6 +584,12 @@ def _numerote(texte: str) -> str:
     return "\n".join(f"{i:>4} | {ligne}" for i, ligne in enumerate(texte.splitlines(), 1))
 
 
+def textes_deposes(projet: Project) -> str:
+    """Tous les documents qu'il a déposés dans le dossier, en entier : pour vérifier un
+    texte, c'est le code qui cherche dedans, la longueur ne compte pas."""
+    return "\n\n".join(t for n, t in _deposes(projet)[1] if _est_document(n))
+
+
 async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_code: bool = True,
                                   budget: int = 24000, deja: Iterable[str] = ()) -> Tuple[str, List[str]]:
     """Les fichiers du projet pour une tâche qui s'exécute (« il faut que tout lise

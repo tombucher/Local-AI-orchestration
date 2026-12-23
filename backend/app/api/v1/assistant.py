@@ -44,6 +44,8 @@ class DocumentPrepare(BaseModel):
     statut: str
     points: List[str] = []    # ce qu'il reste à lui demander
     erreurs: List[str] = []   # additions encore fausses, trouvées par le code
+    retires: List[str] = []   # explications que ses fichiers ne confirment pas
+    a_verifier: List[str] = []
 
 
 class Proposition(BaseModel):
@@ -169,7 +171,9 @@ async def _documents(db: AsyncSession, tache_id: Optional[int]) -> List[Document
     if tache is None:
         return []
     return [DocumentPrepare(tache_id=t.id, titre=t.title.replace("Préparé par l'assistant : ", ""), statut=t.status.value,
-                            points=points_a_completer(t.generated_code), erreurs=(t.task_metadata or {}).get("controles") or [])
+                            points=points_a_completer(t.generated_code), erreurs=(t.task_metadata or {}).get("controles") or [],
+                            retires=(t.task_metadata or {}).get("retires") or [],
+                            a_verifier=(t.task_metadata or {}).get("a_verifier") or [])
             for t in [tache, *await liees(db, tache)]]
 
 

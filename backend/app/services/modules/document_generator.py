@@ -154,6 +154,7 @@ class DocumentGeneratorModule:
         feedback: Optional[str] = None,
         precedente: Optional[str] = None,
         suivi: Optional[Dict[str, Any]] = None,
+        sources: Optional[str] = None,
     ) -> str:
         """Rédige un livrable, puis le contrôle : jours de la semaine et additions
         sont vérifiés par le code (23/12). `suivi`, s'il est donné, reçoit
@@ -174,8 +175,77 @@ class DocumentGeneratorModule:
         document = commencer_au_titre(document or "")
         if budget:
             document = poser(document, budget)
-        return await self._controler(document, brief=brief, feedback=feedback, documents=documents,
-                                     model=model, suivi=suivi)
+        document = await self._controler(document, brief=brief, feedback=feedback, documents=documents,
+                                         model=model, suivi=suivi)
+        if (sources or "").strip():
+            if budget:   # le budget calculé par le code est sûr : il confirme aussi
+                from app.services.budget_revise import tableaux
+                sources += "\n" + re.sub(r"[|*]+", " ", tableaux(budget))
+            document = await self._retirer_les_inventions(document, sources, precedente, model, suivi)
+        return document
+
+    async def _demander(self, prompt: str, forme, modele: str, sortie: int, quoi: str):
+        """Une question dont la réponse a une forme imposée (JSON)."""
+        options = {"temperature": 0, **llm_limits(modele, estimer_tokens(prompt), sortie)}
+        brut = await asyncio.to_thread(self.client.chat, model=modele, messages=[{"role": "user", "content": prompt}],
+                                       format=forme.model_json_schema(), options=options, **think_kwargs(modele))
+        log_llm_call(quoi, modele, options, brut)
+        return forme.model_validate_json(brut["message"].get("content") or "")
+
+    async def _retirer_les_inventions(self, document: str, sources: str, precedente: Optional[str],
+                                      model: Optional[str], suivi: Dict[str, Any]) -> str:
+        """Les explications que ni ses fichiers ni ses mots ne confirment (23/12). Le
+        document reste tel quel si la relecture échoue."""
+        from app.services import affirmations as a
+        # « Refaire » : ce qu'il a déjà lu et gardé n'est pas rejugé
+        liste = [p for p in a.phrases(document) if p.texte not in (precedente or "")]
+        if not liste:
+            return document
+        modele = resolve_model(model or "mistral", "document")
+        try:
+            releve = await self._demander(a.prompt_releve(liste), a.Releve, modele, 4000, "relevé des explications")
+            juges = [d for d in a.dossiers(releve, liste, sources) if not a.evidente(d)]
+            if not juges:
+                return document
+            verdicts = await self._demander(a.prompt_verdicts(juges), a.Verdicts, modele, 5000, "vérification des explications")
+            confirmes = {v.numero: v.confirme for v in verdicts.avis}
+            # Sans avis du modèle, on ne retire rien
+            douteux = [d for n, d in enumerate(juges, 1) if confirmes.get(n) is False]
+            signaler = {id(d) for d in douteux if d.explication.genre == "jugement" or a.dite_en_partie(d)}
+            par_phrase: Dict[int, List[Any]] = {}
+            for d in douteux:
+                if id(d) not in signaler:
+                    par_phrase.setdefault(d.phrase.debut, []).append(d)
+            changements, a_reecrire = [], []
+            for groupe in par_phrase.values():
+                phrase, texte = groupe[0].phrase, groupe[0].phrase.texte
+                for d in groupe:
+                    texte = a.sans_l_explication(texte, d.explication.explication) if texte else texte
+                if texte is not None and a.reste_une_phrase(phrase, texte):
+                    changements.append((phrase, texte))
+                else:
+                    a_reecrire.append((phrase, [d.explication.explication for d in groupe]))
+            if a_reecrire:
+                reponse = await self._demander(a.prompt_reecriture(a_reecrire), a.Reecritures, modele, 3000,
+                                               "retrait des explications")
+                for r in reponse.phrases:
+                    if 1 <= r.numero <= len(a_reecrire):
+                        phrase, explications = a_reecrire[r.numero - 1]
+                        if a.retrait_acceptable(phrase.texte, r.corrigee, explications) and a.reste_une_phrase(phrase, r.corrigee):
+                            changements.append((phrase, r.corrigee))
+        except Exception as e:
+            logger.warning(f"🔎 Relecture des explications impossible : {e}")
+            return document
+        changees = {p.debut for p, _ in changements}
+        nom = lambda d: f"{d.explication.sujet.strip()} : « {d.explication.explication.strip()} »"[:300]  # noqa: E731
+        suivi["retires"] = [nom(d) for d in douteux if d.phrase.debut in changees and id(d) not in signaler]
+        # Ce qui aurait dû partir d'abord, les jugements ensuite ; une liste courte se lit
+        restent = [d for d in douteux if d.phrase.debut not in changees or id(d) in signaler]
+        restent.sort(key=lambda d: d.explication.genre == "jugement")
+        suivi["a_verifier"] = list(dict.fromkeys(nom(d) for d in restent))[:6]
+        logger.info(f"🔎 {len(juges)} explications relues, {len(suivi['retires'])} retirées, "
+                    f"{len(suivi['a_verifier'])} à vérifier")
+        return a.remplacer(document, changements)
 
     async def _reviser_le_budget(self, brief: str, feedback: Optional[str], documents: Optional[str],
                                  model: Optional[str]):

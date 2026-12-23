@@ -138,6 +138,18 @@ export const TaskResultPanel = ({
               </ul>
             </div>
           )}
+          {/* Ce que ni ses fichiers ni ses mots ne confirment : montré, jamais caché */}
+          {[
+            { liste: task.metadata?.a_verifier as string[] | undefined, titre: 'À relire : je ne le retrouve pas dans tes fichiers' },
+            { liste: task.metadata?.retires as string[] | undefined, titre: "Retiré du texte, faute de le retrouver dans tes fichiers. Si c'est vrai, dis-le en réponse" },
+          ].map(({ liste, titre }) => (liste?.length ?? 0) > 0 && (
+            <div key={titre} className="mb-4 border border-ink-line p-4 text-sm">
+              <p className="text-ink font-medium">{titre}</p>
+              <ul className="mt-1 ml-4 list-disc text-ink-soft">
+                {liste!.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            </div>
+          ))}
           <MarkdownViewer content={task.generated_code || ''} />
         </Card>
       </div>

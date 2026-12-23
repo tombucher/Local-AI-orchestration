@@ -1072,8 +1072,16 @@ RULES:
         brief = "\n\n".join(p for p in (f"{task.title}", brief_without_checklist(task.description), consigne) if p)
         plan = [s['name'] for s in sections] if (metadata.get('sections') or len(items) >= 2) else []
         suivi: dict = {}
+        # De quoi vérifier ce que le texte explique : ses fichiers en entier et ses mots.
+        # Sans fichier à lui, rien à quoi comparer ; un contrat ou un devis fixe des
+        # règles, il n'explique pas des faits : pas de relecture.
+        from app.services.affirmations import SES_MOTS, rend_compte
+        from app.services.boite_projets import textes_deposes
+        ses_fichiers = "\n\n".join(p for p in (textes_deposes(project), documents.text) if p)
+        ses_mots = "\n\n".join(p for p in (brief, task.validation_notes, task.user_notes, project.description, upstream) if p)
         document = await self.doc_generator.write_deliverable(
             suivi=suivi,
+            sources=f"{ses_fichiers}{SES_MOTS}{ses_mots}" if ses_fichiers.strip() and rend_compte(task.title) else None,
             project_name=project.name,
             project_description=project.description,
             brief=brief,
@@ -1093,7 +1101,8 @@ RULES:
         task.generated_code = document
         # Les additions encore fausses se montrent (page de la tâche, café) ; les
         # autres documents qu'il demande dans sa réponse ont chacun leur tâche
-        task.task_metadata = {**(task.task_metadata or {}), "controles": suivi.get("erreurs") or []}
+        task.task_metadata = {**(task.task_metadata or {}), "controles": suivi.get("erreurs") or [],
+                              "retires": suivi.get("retires") or [], "a_verifier": suivi.get("a_verifier") or []}
         if suivi.get("a_part"):
             from app.services import documents_a_part
             crees = await documents_a_part.creer(self.db, task, suivi["a_part"], task.user_notes)

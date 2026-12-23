@@ -177,6 +177,12 @@ const DocumentsPrepares = ({ documents }: { documents: DocumentPrepare[] }) => (
             {[...d.erreurs, ...d.points].map((p) => <li key={p}>{p}</li>)}
           </ul>
         )}
+        {!enCours(d) && (d.retires?.length ?? 0) + (d.a_verifier?.length ?? 0) > 0 && (
+          <p className="mt-1 text-xs text-ink-faint">
+            {[d.retires?.length ? `${d.retires.length} explication${d.retires.length > 1 ? 's' : ''} non confirmée${d.retires.length > 1 ? 's' : ''} par tes fichiers, retirée${d.retires.length > 1 ? 's' : ''}` : '',
+              d.a_verifier?.length ? `${d.a_verifier.length} à relire` : ''].filter(Boolean).join(' · ')} (détail dans le document)
+          </p>
+        )}
       </li>
     ))}
     {documents.some((d) => !enCours(d) && d.points.length > 0) && (

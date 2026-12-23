@@ -288,7 +288,9 @@ def poser(texte: str, budget: Budget) -> str:
         motif = re.compile(rf"^{re.escape(titre)}[ \t]*\n(?:[ \t]*\n|\|.*\n?|### (?:Charges|Produits)[ \t]*\n|"
                            r"Le budget est équilibré : charges.*\n?|(?:Excédent|Déficit) prévisionnel : .*\n?)*", re.MULTILINE)
         texte = motif.sub(lambda m: f"{_REPERE}\n\n", texte)
-    texte = "\n".join(l for l in texte.split("\n") if not l.strip().startswith("|"))
+    # Les tableaux du modèle, et les intitulés qu'il recopie autour
+    recopie = re.compile(r"\s*(?:\|.*|### (?:Charges|Produits)|Le budget est équilibré : charges et produits sont égaux\.)\s*")
+    texte = "\n".join(l for l in texte.split("\n") if not recopie.fullmatch(l))
     repere = re.compile(rf"[`*« ]*{re.escape(_REPERE)}[`*» ]*")
     if repere.search(texte):
         texte = repere.sub(lambda m: f"\n\n{nouveau}\n\n", texte, count=1)
@@ -302,7 +304,7 @@ def poser(texte: str, budget: Budget) -> str:
 def _sans_titres_vides(texte: str) -> str:
     """Retire les titres que le modèle avait prévus pour ses propres tableaux."""
     garde: List[str] = []
-    for bloc in reversed(re.split(r"(?m)^(?=#{2,6}\s)", texte)):
+    for bloc in reversed(re.split(r"(?m)^(?=#{2,6}\s|---\s*$)", texte)):
         titre, _, corps = bloc.partition("\n")
         niveau = len(titre) - len(titre.lstrip("#"))
         suivant = garde[-1] if garde else ""

@@ -23,6 +23,9 @@ export interface DocumentPrepare {
   /** Ce qu'il reste à compléter, et les additions encore fausses */
   points: string[];
   erreurs: string[];
+  /** Explications que ses fichiers ne confirment pas : retirées, ou à relire */
+  retires?: string[];
+  a_verifier?: string[];
 }
 
 export interface PropositionAssistant {
