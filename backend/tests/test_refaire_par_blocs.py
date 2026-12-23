@@ -93,3 +93,50 @@ async def test_repli_sur_la_reecriture_complete(monkeypatch):
                                          plan=[], documents=None, upstream=None, model="m",
                                          feedback="x", precedente=CONTRAT)
     assert doc == "# Contrat réécrit" and len(appels) == 3
+
+
+RAPPORT = """# Rapport
+
+Contexte.
+
+## Les charges
+
+| Poste | Montant |
+|---|---|
+| Achats | 200 € |
+
+### Commentaire
+
+Achats : du matériel de festival.
+
+## Comptes
+
+Soumis au vote.
+
+*Pour l'association,*
+
+[À COMPLÉTER : signature]
+"""
+
+
+def test_le_voisin_recopie_ne_double_pas_le_document():
+    blocs = decouper_blocs(RAPPORT)
+    doc = appliquer_corrections(blocs, "@@ BLOC 3\n" + blocs[1].strip() + "\n\n### Commentaire\n\nAchats : 200 €.\n"
+                                       "@@ APRÈS 4\n*Pour l'association,*\n\nNom : ____\n\nSignature :")
+    assert doc.count("## Les charges") == 1 and doc.count("| Achats |") == 1
+    assert "festival" not in doc and "Achats : 200 €." in doc
+    assert doc.count("Pour l'association") == 1 and "À COMPLÉTER" not in doc and "Soumis au vote." in doc
+    assert doc.rstrip().endswith("Signature :")
+
+
+def test_un_mauvais_numero_ne_supprime_rien():
+    blocs = decouper_blocs(RAPPORT)
+    doc = appliquer_corrections(blocs, "@@ BLOC 2\n### Commentaire\n\nAchats : 200 €.")
+    assert "| Achats | 200 € |" in doc and doc.count("### Commentaire") == 1 and "festival" not in doc
+
+
+def test_un_vrai_ajout_et_une_suppression_restent_possibles():
+    blocs = decouper_blocs(RAPPORT)
+    doc = appliquer_corrections(blocs, "@@ BLOC 3\n@@ APRÈS 1\n## Résultat\n\nExcédent.\n@@ APRÈS 4\nFait le 23 décembre.")
+    assert "Commentaire" not in doc and doc.index("## Résultat") < doc.index("## Les charges")
+    assert "[À COMPLÉTER : signature]\n\nFait le 23 décembre." in doc

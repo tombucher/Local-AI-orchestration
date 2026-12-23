@@ -335,6 +335,65 @@ def _sans_numeros(texte: str, titres: Dict[Tuple[bool, int], str]) -> str:
     return re.sub(r"\b(au|du) «", lambda m: {"au": "à", "du": "de"}[m.group(1)] + " «", _RENVOI.sub(nommer, texte))
 
 
+def _titre_nu(bloc: str) -> str:
+    premiere = bloc.strip().split("\n", 1)[0].strip()
+    return premiere.lstrip("# ").strip("* ") if _TITRE.match(premiere) else ""
+
+
+def _paragraphes(texte: str) -> List[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n", texte) if p.strip()]
+
+
+def _ranger(blocs: Sequence[str], remplaces: Dict[int, str], ajouts: Dict[int, List[str]]) -> None:
+    """Le modèle recopie parfois le voisin devant le bloc qu'il corrige, ou « ajoute » une
+    fin de bloc déjà écrite : recollé tel quel, le document disait tout deux fois (23/12, le
+    tableau des charges et la signature d'un rapport). Chaque morceau retourne à sa place."""
+    titres = [_titre_nu(b).lower() for b in blocs]
+    demandes = set(remplaces)
+
+    def place(morceau: str, n: Optional[int]) -> Optional[int]:
+        """Le bloc du document qui porte déjà ce titre, s'il n'y en a qu'un et qu'il n'est pas traité."""
+        titre = _titre_nu(morceau).lower()
+        if not titre or titres.count(titre) != 1:
+            return None
+        k = titres.index(titre) + 1
+        return k if k != n and k not in demandes else None
+
+    for n in sorted(demandes):
+        gardes = []
+        for morceau in decouper_blocs(remplaces[n]):
+            k = place(morceau, n)
+            if k:
+                remplaces[k] = morceau
+            else:
+                gardes.append(morceau)
+        if gardes:
+            remplaces[n] = "\n\n".join(g.strip("\n") for g in gardes)
+        elif remplaces[n].strip():
+            del remplaces[n]   # mauvais numéro : tout allait ailleurs, le bloc n reste tel quel
+
+    for n in list(ajouts):
+        restes = []
+        for ajout in ajouts[n]:
+            gardes = []
+            for morceau in decouper_blocs(ajout):
+                k = place(morceau, None)
+                if k:
+                    remplaces[k] = morceau
+                    continue
+                actuel, neufs = _paragraphes(remplaces.get(n, blocs[n - 1])), _paragraphes(morceau)
+                if not _titre_nu(morceau) and neufs[0] in actuel:
+                    ici = actuel.index(neufs[0])
+                    perdus = [p for p in actuel[ici:] if p not in neufs]
+                    if len(perdus) <= len([p for p in neufs if p not in actuel]):
+                        remplaces[n] = "\n\n".join(actuel[:ici] + neufs)
+                        continue
+                gardes.append(morceau)
+            if gardes:
+                restes.append("\n\n".join(g.strip("\n") for g in gardes))
+        ajouts[n] = restes
+
+
 def appliquer_corrections(blocs: Sequence[str], reponse: Optional[str]) -> Optional[str]:
     """Recolle le document avec les blocs corrigés. None si la réponse ne contient
     aucune correction exploitable (l'appelant réécrit alors le document en entier)."""
@@ -357,12 +416,9 @@ def appliquer_corrections(blocs: Sequence[str], reponse: Optional[str]) -> Optio
             ajouts.setdefault(n, []).append(contenu)
     if not remplaces and not ajouts:
         return None
-    def titre(bloc: str) -> str:
-        premiere = bloc.strip().split("\n", 1)[0].strip()
-        return premiere.lstrip("# ").strip("* ") if _TITRE.match(premiere) else ""
-
-    titres = {(False, n): titre(remplaces.get(n, b)) for n, b in enumerate(blocs, 1)}
-    titres.update({(True, n): titre(a[0]) for n, a in ajouts.items()})
+    _ranger(blocs, remplaces, ajouts)
+    titres = {(False, n): _titre_nu(remplaces.get(n, b)) for n, b in enumerate(blocs, 1)}
+    titres.update({(True, n): _titre_nu(a[0]) for n, a in ajouts.items() if a})
     sortie: List[str] = []
     for n, bloc in enumerate(blocs, 1):
         nouveau = _sans_numeros(remplaces[n], titres) if n in remplaces else bloc
