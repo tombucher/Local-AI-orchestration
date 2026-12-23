@@ -452,6 +452,9 @@ def test_poser_les_tableaux_puis_les_remplacer():
     assert budget_revise.poser(texte, budget) == texte          # « Refaire » : remplacés sur place, rien de perdu
     vides = budget_revise.poser("# Budget\n\nIntro.\n\n## Tableau des charges\n\n[[TABLEAUX DU BUDGET]]\n\n---\n\n"
                                 "## Tableau des produits\n\n---\n\n## Suite\nFin.", budget)
+    double = budget_revise.poser("# Budget\n\n[[TABLEAUX DU BUDGET]]\n\n### Produits\n\nLe budget est équilibré : charges et produits "
+                                 "sont égaux.\n\n## Ce qui change par rapport au budget initial\n\n---\n\nLe vote.", budget)
+    assert double.count("### Produits") == 1 and "budget initial" not in double and double.rstrip().endswith("---\n\nLe vote.")
     assert "## Tableau des" not in vides and "## Suite\nFin." in vides and "### Produits" in vides
     sans = budget_revise.poser("# Budget\n\nIntro.\n\n| a | b |\n|---|---|\n| c | 3 € |\n\n## Suite\nFin.", budget)
     assert "| c | 3 € |" not in sans and sans.index("Total des produits") < sans.index("## Suite")
