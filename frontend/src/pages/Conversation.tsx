@@ -1,7 +1,8 @@
 /**
- * La conversation seule (lot 3) : ce que montre la petite fenêtre de l'app
- * « Atelier » dans la barre des menus. L'orchestrateur tourne derrière ; ici,
- * seulement le fil avec l'assistant, et une ligne pour le café du matin.
+ * Le café : la petite fenêtre de l'app « Atelier » dans la barre des menus.
+ * Ce n'est pas l'atelier en plus étroit (24/12) : il dit où l'outil travaille, ce
+ * qu'il y a à voir, propose un prochain pas, et emmène au bon endroit. On peut lui
+ * demander « où est ce projet ? » ; le travail et le fil entier sont dans l'atelier.
  * Les liens vers le reste de l'outil s'ouvrent dans le navigateur (l'app
  * s'en charge).
  */
@@ -9,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Coffee } from 'lucide-react';
+import { EnCeMoment } from '../components/assistant/Reperes';
 import { TaJournee } from '../components/assistant/TaJournee';
 import { cafeApi } from '../services/cafeApi';
 import { Cafe } from '../types/cafe.types';
@@ -51,7 +53,7 @@ export const Conversation = () => {
 
   const aujourdhui = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   return (
-    <div className="min-h-screen bg-paper px-5 py-4">
+    <div className="min-h-screen bg-paper px-5 pt-4">
       <header className="flex items-baseline justify-between border-b border-ink-line pb-2 mb-4">
         <h1 className="font-display text-xl text-ink">Atelier</h1>
         <span className="text-xs text-ink-faint first-letter:uppercase">{aujourdhui}</span>
@@ -69,6 +71,7 @@ export const Conversation = () => {
           </span>
         </Link>
       )}
+      <EnCeMoment />
       <TaJournee key={version} compact />
     </div>
   );

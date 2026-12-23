@@ -8,6 +8,15 @@ Journal d'atelier assisté par IA locale (Ollama) pour un créateur art numériq
 
 Tout tourne en local : FastAPI + PostgreSQL dans Docker, React/Vite, Ollama natif sur macOS. Rien ne sort de la machine : les modèles cloud d'Ollama sont refusés.
 
+## 🗓 24 décembre 2026 — le café dit où sont les choses et y emmène
+
+Retour de Tom : le café était la web-app en plus étroit, et il ne savait pas toujours où l'outil travaillait.
+
+- **Les rôles** : le café (`/conversation`) montre où l'outil travaille, ce qu'il y a à voir (à relire, fini ou échoué depuis 3 jours, hors veilles) et trois prochains pas (`ordre_de_repli` sur les résumés, sans modèle). En dessous, seulement le dernier échange. Le fil entier, le temps libre et le travail restent dans l'atelier.
+- **« Où est ce projet ? », « sur quoi tu travailles ? », « qu'est-ce qui m'attend ? »** (`reperes.py`) : le code répond seul, tout de suite, avec des liens vers les projets et les tâches. Fautes de frappe tolérées ; « ce projet » = le dernier dont on parlait ; un nom d'espace montre tous ses projets. Une question sur le contenu des fichiers, un travail demandé ou un long message vont au modèle, comme avant.
+- **Sous les autres réponses** : un lien vers chaque projet évoqué ou nommé. Le fil ne garde que le type et le numéro ; titre et état sont relus à l'affichage.
+- L'app de la barre des menus n'a pas changé : elle affiche la page, et ouvre les liens dans le navigateur.
+
 ## 🗓 23 décembre 2026 — le café livre des documents justes (cas réel : une AG)
 
 Tom demande au café « que tous les documents de l'AG soient prêts ». Il reçoit un état des lieux ; trois « Refaire » y empilent un rapport financier et un budget aux totaux faux, « voir BLOC APRÈS 13 » reste dans le texte, et son « vasy » ne lance rien. Ce qui change :

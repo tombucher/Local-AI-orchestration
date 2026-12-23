@@ -16,7 +16,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.services import assistant
 from app.services import assistant_conversation as conversation
-from app.services import cafe, calendrier
+from app.services import cafe, calendrier, reperes
 from app.services.controles import points_a_completer
 from app.services.documents_a_part import liees
 
@@ -76,6 +76,23 @@ class Reprise(BaseModel):
     statut: str
 
 
+class Repere(BaseModel):
+    """Un lien vers un projet ou une tâche, avec son état du moment"""
+    type: Literal["projet", "tache"]
+    id: int
+    titre: str
+    projet: str
+    etat: str
+    actif: bool = False   # l'outil y travaille en ce moment
+
+
+class EnCeMoment(BaseModel):
+    """Ce que montre le café en s'ouvrant"""
+    en_cours: List[Repere]
+    a_voir: List[Repere]
+    propositions: List[Repere]
+
+
 class Message(BaseModel):
     role: Literal["tom", "assistant"]
     texte: str
@@ -83,7 +100,7 @@ class Message(BaseModel):
     proposition: Optional[Proposition] = None
     action: Optional[Proposition] = None
     refaire: Optional[Reprise] = None
-
+    liens: List[Repere] = []
 
 
 async def _reprise(db: AsyncSession, m: dict) -> Optional[Reprise]:
@@ -220,6 +237,7 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
             action=await _proposition(db, await db.get(PropositionAssistant, m["action_id"]), facteur, m.get("documents"))
             if m.get("action_id") else None,
             refaire=await _reprise(db, m),
+            liens=await reperes.decrire(db, user_id, m.get("liens") or []),
         ))
     return Aujourdhui(
         journee=_journee(journee),
@@ -238,6 +256,15 @@ async def _aujourdhui(db: AsyncSession, user_id: int) -> Aujourdhui:
 @router.get("/aujourdhui", response_model=Aujourdhui)
 async def aujourdhui(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await _aujourdhui(db, current_user.id)
+
+
+@router.get("/reperes", response_model=EnCeMoment)
+async def en_ce_moment(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Où l'outil travaille, ce qu'il y a à voir, ce qu'il propose : sans modèle, donc immédiat."""
+    moment = await reperes.en_ce_moment(db, current_user.id)
+    return EnCeMoment(en_cours=await reperes.decrire(db, current_user.id, moment["en_cours"]),
+                      a_voir=await reperes.decrire(db, current_user.id, moment["a_voir"]),
+                      propositions=await reperes.suggestions(db, current_user.id))
 
 
 @router.post("/journee", response_model=Aujourdhui)

@@ -13,6 +13,7 @@ import { assistantApi } from '../../services/assistantApi';
 import { tasksService } from '../../services/tasks';
 import { usePolling } from '../../hooks/usePolling';
 import { MarkdownViewer } from '../tasks/taskTypeUtils';
+import { Reperes } from './Reperes';
 import {
   Aujourdhui, Bilan, CreneauAInscrire, DocumentPrepare, enHeures, MessageAssistant, PropositionAssistant, ReponseAssistant,
 } from '../../types/assistant.types';
@@ -360,7 +361,8 @@ const TempsLibre = ({ etat, onChange }: { etat: Aujourdhui; onChange: (a: Aujour
   );
 };
 
-/** compact : dans la petite fenêtre de la barre des menus (page /conversation) */
+/** compact : dans la petite fenêtre de la barre des menus (page /conversation), où seul
+    le dernier échange reste affiché ; la conversation entière est dans l'atelier */
 export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   const [etat, setEtat] = useState<Aujourdhui | null>(null);
   const [texte, setTexte] = useState('');
@@ -382,7 +384,14 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   const auTravail = !!etat?.fil.some((m) => m.action?.documents?.some(enCours)
     || ['ready', 'generating'].includes(m.refaire?.statut.toLowerCase() ?? ''));
   usePolling(charger, 6000, { enabled: auTravail && !attente, immediate: false });
-  useEffect(() => { bas.current?.scrollIntoView({ block: 'nearest' }); }, [etat?.fil.length, attente]);
+  // Le café s'ouvre sur « où l'outil travaille » : on ne descend qu'après un nouveau message
+  const vus = useRef<number | null>(null);
+  const messages = etat?.fil.length;
+  useEffect(() => {
+    if (messages === undefined) return;
+    if (!compact || attente || (vus.current !== null && vus.current !== messages)) bas.current?.scrollIntoView({ block: 'nearest' });
+    vus.current = messages;
+  }, [messages, attente, compact]);
 
   const parler = async (corps: { texte?: string; reponse?: ReponseAssistant | 'sans_suite'; proposition_id?: number }) => {
     setAttente(true);
@@ -432,6 +441,8 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
   };
 
   if (!etat) return null;
+  // Au café, seulement le dernier échange : son dernier message et ce qui le suit
+  const debut = compact ? Math.max(0, etat.fil.map((m) => m.role).lastIndexOf('tom')) : 0;
   const envoyer = () => texte.trim() && !attente && parler({ texte: texte.trim() });
   return (
     <section className={compact ? '' : 'mt-12'}>
@@ -445,12 +456,17 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
       {ETATS_CALENDRIER[etat.calendrier.etat] && (
         <p className="mb-3 text-xs text-ink-faint">{ETATS_CALENDRIER[etat.calendrier.etat]}</p>
       )}
-      <TempsLibre etat={etat} onChange={setEtat} />
+      {!compact && <TempsLibre etat={etat} onChange={setEtat} />}
+      {compact && debut > 1 && (
+        <Link to="/assistant" className="mb-3 inline-block text-xs text-ink-faint hover:text-accent">
+          Toute la conversation du jour →
+        </Link>
+      )}
 
       <div className="space-y-4">
-        {etat.fil.length === 0 && <Bulle m={{ role: 'assistant', texte: etat.ouverture }} />}
+        {!compact && etat.fil.length === 0 && <Bulle m={{ role: 'assistant', texte: etat.ouverture }} />}
         {etat.fil.map((m, i) =>
-          enEdition?.index === i ? (
+          i < debut ? null : enEdition?.index === i ? (
             <div key={`${i}-${m.at ?? ''}`} className="flex justify-end">
               <div className="w-full max-w-[85%]">
                 <textarea
@@ -481,6 +497,7 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
                 {m.proposition && <CarteProposition p={m.proposition} occupe={attente} onRepondre={parler} />}
                 {m.action && <CarteAction p={m.action} occupe={attente} onRepondre={parler} onLancee={charger} />}
                 {m.refaire && <CarteReprise r={m.refaire} onLancee={charger} />}
+                {(m.liens?.length ?? 0) > 0 && <Reperes liens={m.liens!} />}
               </Bulle>
               {m.role === 'tom' && !attente && (
                 <div className="mt-1 flex justify-end gap-3 text-xs text-ink-faint">
@@ -499,17 +516,17 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
         {attente && (
           <p className="text-ink-faint inline-flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Je réfléchis…</p>
         )}
-        <div ref={bas} />
+        <div ref={bas} className={compact ? 'scroll-mb-28' : ''} />
       </div>
 
-      <div className="mt-5 flex gap-2 items-end">
+      <div className={`mt-5 flex gap-2 items-end ${compact ? 'sticky bottom-0 -mx-5 px-5 py-3 bg-paper border-t border-ink-line' : ''}`}>
         <textarea
           value={texte}
           onChange={(e) => setTexte(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); envoyer(); } }}
           rows={2}
           disabled={!etat.modele_disponible}
-          placeholder={etat.fil.length === 0 ? "Cours de 11 h à 18 h, train à 18 h 27, une réunion à préparer…" : 'Ta réponse (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)'}
+          placeholder={compact ? 'Où est ce projet ? Sur quoi tu travailles ? Ou raconte ta journée…' : etat.fil.length === 0 ? "Cours de 11 h à 18 h, train à 18 h 27, une réunion à préparer…" : 'Ta réponse (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)'}
           className={champ}
         />
         <button onClick={envoyer} disabled={attente || !texte.trim() || !etat.modele_disponible}

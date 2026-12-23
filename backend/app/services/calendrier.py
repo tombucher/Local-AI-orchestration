@@ -93,7 +93,8 @@ def creneaux_du_calendrier(evenements: List[Dict], jour: date) -> List[Dict]:
 
 
 def journees_entieres(evenements: List[Dict]) -> List[str]:
-    return [(e.get("titre") or "")[:160] for e in evenements if e.get("journee_entiere") and e.get("titre")]
+    # Une fête présente dans trois calendriers ne se dit qu'une fois
+    return list(dict.fromkeys(e["titre"][:160] for e in evenements if e.get("journee_entiere") and e.get("titre")))
 
 
 def deja_dans(creneau: Dict, calendrier: List[Dict]) -> bool:

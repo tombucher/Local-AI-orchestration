@@ -1,8 +1,11 @@
 import api from './api';
-import { Aujourdhui, Bilan, Horizon, ReponseAssistant, ReponseRetenue } from '../types/assistant.types';
+import { Aujourdhui, Bilan, EnCeMoment, Horizon, ReponseAssistant, ReponseRetenue } from '../types/assistant.types';
 
 export const assistantApi = {
   aujourdhui: async (): Promise<Aujourdhui> => (await api.get<Aujourdhui>('/assistant/aujourdhui')).data,
+
+  /** Où l'outil travaille, ce qu'il y a à voir, ce qu'il propose */
+  reperes: async (): Promise<EnCeMoment> => (await api.get<EnCeMoment>('/assistant/reperes')).data,
 
   /** Ce que j'ai à faire, en texte libre : le modèle en tire le temps qui reste */
   journee: async (texte: string, horizon: Horizon): Promise<Aujourdhui> =>

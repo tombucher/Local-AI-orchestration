@@ -30,6 +30,7 @@ from app.services import assistant as a
 from app.services import boite_projets as boite
 from app.services import calendrier
 from app.services import cafe
+from app.services import reperes
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +436,7 @@ COMMENT FAIRE
 - intention d'abord : « agir » dès que tu peux préparer quelque chose d'utile (c'est le cas le plus fréquent), et alors action_ia est OBLIGATOIRE ; « proposer » remplit proposition ; « question » seulement s'il te manque vraiment une information.
 - Des documents à remettre (dossier, rapport, lettre, budget) : action_ia.documents, un élément par document qui MANQUE. Ne prépare jamais un « état des lieux », un « point » ou un « récapitulatif » : où en sont les choses, c'est à toi de le lui dire, tout de suite, dans message.
 - UNE seule chose par tour : une action OU une proposition OU une question.
-- message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom. N'invente rien : seulement ce qui est écrit ici ou dans la conversation.{consigne_dossier}"""
+- message : 2 ou 3 phrases courtes, naturel, chaleureux sans flatterie, concret. Pas de liste à puces. Ne répète pas tout ce qu'il a dit. Ne cite jamais les numéros des projets, seulement leur nom exact : un lien vers chaque projet nommé s'affiche sous ton message. N'invente rien : seulement ce qui est écrit ici ou dans la conversation.{consigne_dossier}"""
 
 
 async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssistant) -> List[Tuple[str, str, Optional[Project]]]:
@@ -608,7 +609,15 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
         await _ajouter(journee, "assistant", ouverture(evenements, cafe.maintenant_paris(now).date()))
     if not journee.texte and texte and reponse is None:
         journee.texte = texte
+    avant = list(journee.fil or [])
     await _ajouter(journee, "tom", texte or LIBELLES_BOUTONS[reponse])
+
+    # « Où est ce projet ? », « sur quoi tu travailles ? » : le code sait, et donne le lien
+    repere = await reperes.repondre(db, user_id, texte, avant) if texte and reponse is None else None
+    if repere is not None:
+        await _ajouter(journee, "assistant", repere[0], liens=repere[1] or None)
+        await db.flush()
+        return journee
 
     suspens = await _en_suspens(db, journee)
     if reponse is not None:
@@ -729,7 +738,10 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
 
     message = re.sub(r"(?:le )?projet #(\d+)|#(\d+)",
                      lambda m: noms.get(int(m.group(1) or m.group(2)), m.group(0)), tour.message)
+    deja = {p.project_id for p in [await db.get(PropositionAssistant, i) for i in (proposition_id_cree, action_id) if i]}
+    liens = await reperes.liens_du_message(db, user_id, message, [p for _, _, p in dossiers if p is not None], deja)
     await _ajouter(journee, "assistant", en_lignes(message), proposition_id=proposition_id_cree, action_id=action_id,
+                   liens=liens or None,
                    documents=documents,
                    refaire_id=reprise.id if reprise is not None else None,
                    refaire_titre=reprise.title.replace("Préparé par l'assistant : ", "")[:120] if reprise is not None else None)

@@ -398,3 +398,8 @@ async def test_j_ai_repondu_regenere_reprend_la_meme_tache(client, auth_headers,
 
     # la carte « Refaire » : la même tâche repart
     assert (await client.post(f"/api/v1/tasks/{tache_id}/refaire", headers=auth_headers)).json()["status"] == "ready"
+
+
+def test_une_fete_dans_trois_calendriers_ne_se_dit_qu_une_fois():
+    fete = {"titre": "La veille de Noël", "journee_entiere": True}
+    assert calendrier.journees_entieres([fete, dict(fete), dict(fete)]) == ["La veille de Noël"]

@@ -51,6 +51,23 @@ export interface PropositionAssistant {
   bilan: Bilan | null;
 }
 
+/** Un lien vers un projet ou une tâche, avec son état du moment */
+export interface Repere {
+  type: 'projet' | 'tache';
+  id: number;
+  titre: string;
+  projet: string;
+  etat: string;
+  /** L'outil y travaille en ce moment */
+  actif: boolean;
+}
+
+export interface EnCeMoment {
+  en_cours: Repere[];
+  a_voir: Repere[];
+  propositions: Repere[];
+}
+
 export interface MessageAssistant {
   role: 'tom' | 'assistant';
   texte: string;
@@ -59,6 +76,8 @@ export interface MessageAssistant {
   action: PropositionAssistant | null;
   /** « Refaire avec ta réponse » : un travail déjà préparé, à reprendre */
   refaire?: { tache_id: number; titre: string; statut: string } | null;
+  /** Les projets et tâches dont on parle */
+  liens?: Repere[];
 }
 
 export interface CreneauAInscrire {
