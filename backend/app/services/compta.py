@@ -23,7 +23,7 @@ from app.services.project_folders import FICHE_COMPTA
 logger = logging.getLogger(__name__)
 
 _MAJ = re.compile(r"^Mise à jour : (.+?)(?: à \d{1,2}:\d{2})?\s*$", re.MULTILINE)
-_PROVISOIRE = re.compile(r"^Statut : PROVISOIRE : (\d+) écritures? à vérifier, (\d+) pièces? non lues?", re.MULTILINE)
+_PROVISOIRE = re.compile(r"^Statut : PROVISOIRE : (\d+) écritures? à vérifier, (\d+) pièces? non lues?(?:, (.+?))?\s*$", re.MULTILINE)
 _SANS_ALERTE = re.compile(r"^Statut : Toutes les pièces du dossier sont lues", re.MULTILINE)
 
 _COMPTA = re.compile(r"\bcompta(?:bilite)?\b")
@@ -49,10 +49,23 @@ class Fiche:
     produits: float
     projets: List[Tuple[str, float, float]] = field(default_factory=list)   # (nom, charges, produits)
     montants: Set[float] = field(default_factory=set)
+    precision: str = ""      # ce que la compta ajoute à son statut (« relevé bancaire non importé »)
+
+    @property
+    def reserves(self) -> List[str]:
+        """Pourquoi ces chiffres ne sont pas définitifs. Des pièces toutes vérifiées ne
+        suffisent pas : ses recettes viennent des relevés bancaires (24/12 : 0 pièce à
+        vérifier, presque aucun produit, et un « déficit » qui n'en est pas un)."""
+        sortie = [f"{_pieces(self.a_verifier)} à vérifier"] if self.a_verifier else []
+        if self.precision:
+            sortie.append(self.precision)
+        elif self.charges > 0 and self.produits < self.charges / 20:
+            sortie.append("presque aucune recette enregistrée")
+        return sortie
 
     @property
     def provisoire(self) -> bool:
-        return self.a_verifier > 0
+        return bool(self.reserves)
 
 
 def lire(texte: str, annee: str) -> Optional[Fiche]:
@@ -77,8 +90,8 @@ def lire(texte: str, annee: str) -> Optional[Fiche]:
     if abs(produits - charges - resultat) > 0.011 or (projets and (
             abs(sum(p[1] for p in projets) - charges) > 0.011 or abs(sum(p[2] for p in projets) - produits) > 0.011)):
         return None
-    return Fiche(annee, maj.group(1), sum(map(int, provisoire.groups())) if provisoire else 0,
-                 charges, produits, projets, montants)
+    return Fiche(annee, maj.group(1), sum(map(int, provisoire.groups()[:2])) if provisoire else 0,
+                 charges, produits, projets, montants, (provisoire.group(3) or "") if provisoire else "")
 
 
 def fiches_du_projet(projet: Project) -> List[Fiche]:
@@ -113,7 +126,7 @@ def _pieces(n: int) -> str:
 async def a_voir(db: AsyncSession, user_id: int) -> List[Dict]:
     """« À voir » : ce qui reste à vérifier dans la compta."""
     projet, fiches = await trouver(db, user_id)
-    return [{"type": "projet", "id": projet.id, "titre": f"Compta {f.annee} : {_pieces(f.a_verifier)} à vérifier",
+    return [{"type": "projet", "id": projet.id, "titre": f"Compta {f.annee} : {', '.join(f.reserves)}",
              "projet": projet.name, "etat": f"dans l'app Compta, au {f.maj}", "actif": False}
             for f in fiches if f.provisoire][:2]
 
@@ -175,7 +188,7 @@ def dire(texte: str, fiches: Sequence[Fiche]) -> Optional[str]:
         message = (f"**Compta {fiche.annee}** (au {fiche.maj}) : {euros(fiche.charges)} de charges, "
                    f"{euros(fiche.produits)} de produits, {_solde(fiche.charges, fiche.produits)}.")
     if fiche.provisoire:
-        message += f"\n\nChiffres provisoires : {_pieces(fiche.a_verifier)} à vérifier dans l'app Compta."
+        message += f"\n\nChiffres provisoires dans l'app Compta : {', '.join(fiche.reserves)}."
     return message
 
 
@@ -202,6 +215,6 @@ def chiffres_provisoires(document: str, fiches: Sequence[Fiche], objet: str) -> 
     cites = {round(abs(v), 2) for v in (montant(m) for m in re.findall(
         r"\d[\d \u00a0\u202f]*(?:,\d{1,2})?[ \u00a0\u202f]*€", document or "")) if v}
     return [f"Des montants viennent de la compta {f.annee}, encore provisoire au {f.maj} : "
-            f"{_pieces(f.a_verifier)} à vérifier dans l'app Compta"
+            f"{', '.join(f.reserves)}"
             for f in fiches if f.provisoire and len(cites & f.montants) >= 2
             and not d_une_autre_annee(f"Compta {f.annee}.md", objet)]

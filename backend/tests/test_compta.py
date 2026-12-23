@@ -149,3 +149,15 @@ def test_la_fiche_de_compta_n_est_pas_un_projet(tmp_path):
     assert pf.pick_project_file(tmp_path) is None
     (tmp_path / "Vie du bureau.md").write_text("# Vie du bureau\n", encoding="utf-8")
     assert pf.pick_project_file(tmp_path).name == "Vie du bureau.md"
+
+
+def test_des_pieces_verifiees_sans_recettes_restent_provisoires():
+    """24/12 : 0 pièce à vérifier, mais les relevés bancaires pas encore importés : le café
+    annonçait un déficit sans aucune réserve."""
+    sans_recettes = VERIFIEE.replace("| Total des produits | 1 200,00 € |", "| Total des produits | 0,00 € |") \
+        .replace("| Déficit | 300,50 € |", "| Déficit | 1 500,50 € |").replace("| 1 200,00 € | 200,00 € |", "| 0,00 € | -1 000,00 € |")
+    message = compta.dire("où en est la compta ?", [compta.lire(sans_recettes, "2031")])
+    assert "provisoires" in message and "presque aucune recette" in message
+    # La compta peut le dire elle-même dans son statut
+    dit = FICHE.replace("3 écritures à vérifier, 1 pièces non lues", "0 écritures à vérifier, 0 pièces non lues, relevé bancaire non importé")
+    assert compta.lire(dit, "2031").reserves == ["relevé bancaire non importé"]

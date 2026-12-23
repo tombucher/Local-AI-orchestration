@@ -22,7 +22,7 @@ Retour de Tom : le café était la web-app en plus étroit, et il ne savait pas 
 L'outil de comptabilité de Tom (à part, sur son Mac) dépose `Compta AAAA.md` dans le dossier d'un projet. `compta.py` lit cette fiche ; il n'écrit jamais dans la compta et n'a pas accès aux factures.
 
 - **Au café, « À voir »** : « Compta 2031 : 4 pièces à vérifier », tant qu'il en reste. Disparaît tout seul.
-- **« Où en est la compta ? », « combien a coûté tel projet ? »** : le code cite la fiche, sans modèle, et dit quand les chiffres sont provisoires. Une question plus fine va au modèle, avec la fiche sous les yeux.
+- **« Où en est la compta ? », « combien a coûté tel projet ? »** : le code cite la fiche, sans modèle, et dit quand les chiffres sont provisoires (pièces à vérifier, presque aucune recette, ou raison ajoutée par la compta à la fin de sa ligne `Statut : PROVISOIRE`). Une question plus fine va au modèle, avec la fiche sous les yeux.
 - **Dans un document** : une fiche 2031 n'est pas donnée à un « rapport 2030 » ; un document qui cite une compta provisoire l'affiche dans ses points à vérifier.
 - Une fiche mal formée, ou dont les totaux ne tombent pas juste, est ignorée (journal du serveur). Sans fiche, rien ne change.
 - **Format attendu** (à garder côté compta) : les lignes `Mise à jour :` et `Statut :`, le tableau des totaux, le tableau « Par projet ».
