@@ -22,6 +22,7 @@ from app.models.project import Project
 from app.models.project_summary import ProjectSummary
 from app.models.task import Task, TaskStatus, TaskType
 from app.services import boite_projets as boite
+from app.services import compta
 from app.services.controles import points_a_completer
 from app.services.task_progress import get_progress
 
@@ -255,6 +256,9 @@ async def suggestions(db: AsyncSession, user_id: int, maximum: int = 3) -> List[
 
 async def repondre(db: AsyncSession, user_id: int, texte: str, fil: Sequence[Dict] = ()) -> Optional[Tuple[str, List[Dict]]]:
     """La réponse et ses liens, sans modèle ; None si ce n'est pas une question de repère."""
+    chiffres = await compta.repondre(db, user_id, texte)
+    if chiffres:
+        return chiffres[0], [vers_projet(chiffres[1])]
     genre = genre_de_question(texte)
     if genre is None:
         return None
@@ -275,6 +279,11 @@ async def repondre(db: AsyncSession, user_id: int, texte: str, fil: Sequence[Dic
     moment = await en_ce_moment(db, user_id)
     if genre == "en_cours" and moment["en_cours"]:
         return "Je travaille là-dessus en ce moment :", moment["en_cours"]
+    a_verifier = await compta.a_voir(db, user_id) if genre == "attend" else []
+    if a_verifier:
+        liens = [*moment["en_cours"], *moment["a_voir"]][:MAX_LIENS - 1]
+        return ("Voilà ce qui t'attend. " + " ".join(f"{c['titre']}, {c['etat']}." for c in a_verifier),
+                [*liens, {"type": "projet", "id": a_verifier[0]["id"]}])
     debut = "Rien en cours : je ne travaille sur rien en ce moment." if genre == "en_cours" else ""
     if moment["en_cours"] or moment["a_voir"]:
         suite = "Mes derniers travaux :" if genre == "en_cours" else "Voilà ce qui t'attend :"

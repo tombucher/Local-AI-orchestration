@@ -17,6 +17,16 @@ Retour de Tom : le café était la web-app en plus étroit, et il ne savait pas 
 - **Sous les autres réponses** : un lien vers chaque projet évoqué ou nommé. Le fil ne garde que le type et le numéro ; titre et état sont relus à l'affichage.
 - L'app de la barre des menus n'a pas changé : elle affiche la page, et ouvre les liens dans le navigateur.
 
+## 🗓 24 décembre 2026 (suite) — la compta calcule, l'outil cite
+
+L'outil de comptabilité de Tom (à part, sur son Mac) dépose `Compta AAAA.md` dans le dossier d'un projet. `compta.py` lit cette fiche ; il n'écrit jamais dans la compta et n'a pas accès aux factures.
+
+- **Au café, « À voir »** : « Compta 2031 : 4 pièces à vérifier », tant qu'il en reste. Disparaît tout seul.
+- **« Où en est la compta ? », « combien a coûté tel projet ? »** : le code cite la fiche, sans modèle, et dit quand les chiffres sont provisoires. Une question plus fine va au modèle, avec la fiche sous les yeux.
+- **Dans un document** : une fiche 2031 n'est pas donnée à un « rapport 2030 » ; un document qui cite une compta provisoire l'affiche dans ses points à vérifier.
+- Une fiche mal formée, ou dont les totaux ne tombent pas juste, est ignorée (journal du serveur). Sans fiche, rien ne change.
+- **Format attendu** (à garder côté compta) : les lignes `Mise à jour :` et `Statut :`, le tableau des totaux, le tableau « Par projet ».
+
 ## 🗓 23 décembre 2026 — le café livre des documents justes (cas réel : une AG)
 
 Tom demande au café « que tous les documents de l'AG soient prêts ». Il reçoit un état des lieux ; trois « Refaire » y empilent un rapport financier et un budget aux totaux faux, « voir BLOC APRÈS 13 » reste dans le texte, et son « vasy » ne lance rien. Ce qui change :

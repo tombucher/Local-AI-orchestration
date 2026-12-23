@@ -54,6 +54,8 @@ SORTIES = "Production"
 MANIFESTE = ".orchestrateur.json"
 ARCHIVES = "archives"  # dans Production/ : ce qui était sur le Mac avant une nouvelle version
 MAX_TAILLE_FICHE = 512 * 1024
+# Déposée par l'outil de compta dans le dossier d'un projet (services/compta.py)
+FICHE_COMPTA = re.compile(r"^Compta (\d{4})\.md$")
 NOMS_PREFERES = ("projet.md", "README.md", "readme.md")
 MAX_FICHIERS_AFFICHES = 200
 
@@ -97,7 +99,8 @@ def pick_project_file(dossier: Path) -> Optional[Path]:
     S'il y en a plusieurs : celui qui porte le nom du dossier, puis projet.md,
     README.md, sinon le premier par ordre alphabétique.
     """
-    fiches = sorted(p for p in dossier.glob("*.md") if p.is_file() and _visible(p))
+    fiches = sorted(p for p in dossier.glob("*.md")
+                    if p.is_file() and _visible(p) and not FICHE_COMPTA.match(p.name))
     if not fiches:
         return None
     for fiche in fiches:

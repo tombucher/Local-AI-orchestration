@@ -29,7 +29,7 @@ const LigneRepere = ({ r }: { r: Repere }) => (
 
 export const Reperes = ({ liens }: { liens: Repere[] }) => (
   <ul className="mt-2 border-y border-ink-line divide-y divide-ink-line">
-    {liens.map((r) => <LigneRepere key={`${r.type}-${r.id}`} r={r} />)}
+    {liens.map((r) => <LigneRepere key={`${r.type}-${r.id}-${r.titre}`} r={r} />)}
   </ul>
 );
 

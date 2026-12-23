@@ -600,8 +600,9 @@ async def fichiers_pour_une_tache(db: AsyncSession, task, projet: Project, avec_
     from app.services.project_workspace import _dependency_ids
     exclues = set(await _dependency_ids(db, task.id)) | {task.id}
     produits = await collect_project_files(db, projet)
-    _, deposes = _deposes(projet)
+    from app.services.compta import d_une_autre_annee
     objet = " ".join(filter(None, (task.title, task.description, task.llm_prompt, task.user_notes)))
+    deposes = [(n, t) for n, t in _deposes(projet)[1] if not d_une_autre_annee(n.split(" (sur son Mac)")[0], objet)]
     # Ses documents d'abord : ils font foi. Les textes de l'outil ensuite, présentés
     # comme des brouillons (23/12 : un budget faux écrit la veille par l'outil avait
     # autant de poids que le PDF des comptes).

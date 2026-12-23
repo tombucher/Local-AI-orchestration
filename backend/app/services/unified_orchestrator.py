@@ -1101,7 +1101,9 @@ RULES:
         task.generated_code = document
         # Les additions encore fausses se montrent (page de la tâche, café) ; les
         # autres documents qu'il demande dans sa réponse ont chacun leur tâche
-        task.task_metadata = {**(task.task_metadata or {}), "controles": suivi.get("erreurs") or [],
+        from app.services import compta
+        provisoires = compta.chiffres_provisoires(document, compta.fiches_du_projet(project), f"{brief} {task.user_notes or ''}")
+        task.task_metadata = {**(task.task_metadata or {}), "controles": [*(suivi.get("erreurs") or []), *provisoires],
                               "retires": suivi.get("retires") or [], "a_verifier": suivi.get("a_verifier") or []}
         if suivi.get("a_part"):
             from app.services import documents_a_part

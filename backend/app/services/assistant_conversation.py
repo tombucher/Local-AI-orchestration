@@ -30,6 +30,7 @@ from app.services import assistant as a
 from app.services import boite_projets as boite
 from app.services import calendrier
 from app.services import cafe
+from app.services import compta
 from app.services import reperes
 
 logger = logging.getLogger(__name__)
@@ -447,7 +448,11 @@ async def dossiers_evoques(db: AsyncSession, user_id: int, journee: JourneeAssis
     paroles = [m["texte"] for m in journee.fil or [] if m.get("role") == "tom"]
     evoques = []
     for texte in reversed(paroles[-3:]):
-        evoques = boite.projets_evoques(texte, projets) or await boite.projet_par_le_contenu(db, texte, projets)
+        evoques = boite.projets_evoques(texte, projets)
+        if not evoques and compta.en_parle(texte):
+            chez, _ = await compta.trouver(db, user_id)
+            evoques = [chez] if chez else []
+        evoques = evoques or await boite.projet_par_le_contenu(db, texte, projets)
         if evoques:
             break
     question = " ".join(paroles[-2:])

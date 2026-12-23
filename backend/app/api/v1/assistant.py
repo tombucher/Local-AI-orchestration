@@ -16,7 +16,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.services import assistant
 from app.services import assistant_conversation as conversation
-from app.services import cafe, calendrier, reperes
+from app.services import cafe, calendrier, compta, reperes
 from app.services.controles import points_a_completer
 from app.services.documents_a_part import liees
 
@@ -263,7 +263,8 @@ async def en_ce_moment(current_user: User = Depends(get_current_user), db: Async
     """Où l'outil travaille, ce qu'il y a à voir, ce qu'il propose : sans modèle, donc immédiat."""
     moment = await reperes.en_ce_moment(db, current_user.id)
     return EnCeMoment(en_cours=await reperes.decrire(db, current_user.id, moment["en_cours"]),
-                      a_voir=await reperes.decrire(db, current_user.id, moment["a_voir"]),
+                      a_voir=[*await reperes.decrire(db, current_user.id, moment["a_voir"]),
+                              *await compta.a_voir(db, current_user.id)],
                       propositions=await reperes.suggestions(db, current_user.id))
 
 
