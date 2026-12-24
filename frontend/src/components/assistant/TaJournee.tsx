@@ -519,7 +519,8 @@ export const TaJournee = ({ compact = false }: { compact?: boolean }) => {
         <div ref={bas} className={compact ? 'scroll-mb-28' : ''} />
       </div>
 
-      <div className={`mt-5 flex gap-2 items-end ${compact ? 'sticky bottom-0 -mx-5 px-5 py-3 bg-paper border-t border-ink-line' : ''}`}>
+      <div data-occupe={attente || !!texte.trim() || enEdition !== null}
+           className={`mt-5 flex gap-2 items-end ${compact ? 'sticky bottom-0 -mx-5 px-5 py-3 bg-paper border-t border-ink-line' : ''}`}>
         <textarea
           value={texte}
           onChange={(e) => setTexte(e.target.value)}

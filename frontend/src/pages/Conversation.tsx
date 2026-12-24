@@ -15,6 +15,9 @@ import { TaJournee } from '../components/assistant/TaJournee';
 import { cafeApi } from '../services/cafeApi';
 import { Cafe } from '../types/cafe.types';
 
+/** L'app garde la même page en mémoire pendant des jours : au-delà, on repart de la page à jour */
+const PAGE_VIEILLE = 60 * 60 * 1000;
+
 export const Conversation = () => {
   const [cafe, setCafe] = useState<Cafe | null>(null);
   const [version, setVersion] = useState(0);
@@ -24,9 +27,16 @@ export const Conversation = () => {
     cafeApi.lire().then(setCafe).catch(() => undefined);
   }, [version]);
 
-  // L'app rouvre la fenêtre : on rafraîchit si la page date de plus de 2 min
+  // L'app rouvre la fenêtre : on rafraîchit si la page date de plus de 2 min. Une page
+  // vieille se recharge en entier (24/12 : le café montrait encore l'ancienne version),
+  // sauf s'il a commencé à écrire ou attend une réponse.
+  const nee = useRef(Date.now());
   useEffect(() => {
     const ouverture = () => {
+      if (Date.now() - nee.current > PAGE_VIEILLE && !document.querySelector('[data-occupe="true"]')) {
+        window.location.reload();
+        return;
+      }
       if (Date.now() - chargee.current > 2 * 60 * 1000) {
         chargee.current = Date.now();
         setVersion((v) => v + 1);

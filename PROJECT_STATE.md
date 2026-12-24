@@ -16,6 +16,7 @@ Retour de Tom : le café était la web-app en plus étroit, et il ne savait pas 
 - **« Où est ce projet ? », « sur quoi tu travailles ? », « qu'est-ce qui m'attend ? »** (`reperes.py`) : le code répond seul, tout de suite, avec des liens vers les projets et les tâches. Fautes de frappe tolérées ; « ce projet » = le dernier dont on parlait ; un nom d'espace montre tous ses projets. Une question sur le contenu des fichiers, un travail demandé ou un long message vont au modèle, comme avant.
 - **Sous les autres réponses** : un lien vers chaque projet évoqué ou nommé. Le fil ne garde que le type et le numéro ; titre et état sont relus à l'affichage.
 - L'app de la barre des menus n'a pas changé : elle affiche la page, et ouvre les liens dans le navigateur.
+- **Une page vieille se recharge** : l'app garde la même page des jours durant et montrait encore l'ancien café. À l'ouverture, une page de plus d'une heure repart de zéro, sauf brouillon ou réponse en attente (`data-occupe`). Vérifié dans WebKit.
 
 ## 🗓 24 décembre 2026 (suite) — la compta calcule, l'outil cite
 
