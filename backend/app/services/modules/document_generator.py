@@ -161,6 +161,13 @@ class DocumentGeneratorModule:
         « a_part » (les autres documents qu'il demande) et « erreurs » (les calculs
         encore faux après correction)."""
         suivi = suivi if suivi is not None else {}
+        from app.services import remplacements
+        dicte = remplacements.appliquer(feedback, precedente)
+        if dicte:   # « remplace « A » par « B » » : le code, au mot près, sans rien réécrire
+            from app.services.controles import montants_changes_sans_le_dire, verifier_les_calculs
+            suivi["erreurs"] = montants_changes_sans_le_dire(dicte, documents) + verifier_les_calculs(dicte, False)
+            logger.info("✓ Remplacements dictés appliqués par le code")
+            return dicte
         budget = await self._reviser_le_budget(brief, feedback, documents, model)
         if budget:   # les chiffres sont faits par le code, le modèle écrit autour
             from app.services.budget_revise import consigne, poser

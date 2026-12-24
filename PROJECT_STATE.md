@@ -28,6 +28,10 @@ L'outil de comptabilité de Tom (à part, sur son Mac) dépose `Compta AAAA.md` 
 - Une fiche mal formée, ou dont les totaux ne tombent pas juste, est ignorée (journal du serveur). Sans fiche, rien ne change.
 - **Format attendu** (à garder côté compta) : les lignes `Mise à jour :` et `Statut :`, le tableau des totaux, le tableau « Par projet ».
 
+## 🗓 24 décembre 2026 (fin) — un remplacement dicté se fait au mot près
+
+« Remplace « A » par « B » », « écris « B » au lieu de « A » » (`remplacements.py`) : si la réponse ne contient que ça et que chaque texte se trouve une seule fois dans le document (ou « partout »), le code le fait, sans modèle. Pour un « s » oublié, le modèle avait aussi supprimé un titre et raccourci une phrase. Au moindre doute, la correction par blocs habituelle.
+
 ## 🗓 23 décembre 2026 — le café livre des documents justes (cas réel : une AG)
 
 Tom demande au café « que tous les documents de l'AG soient prêts ». Il reçoit un état des lieux ; trois « Refaire » y empilent un rapport financier et un budget aux totaux faux, « voir BLOC APRÈS 13 » reste dans le texte, et son « vasy » ne lance rien. Ce qui change :
