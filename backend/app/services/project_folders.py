@@ -29,7 +29,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, insert, select
@@ -214,13 +214,13 @@ def _couper(texte: Optional[str], limite: int) -> Optional[str]:
     return coupe.rstrip() + "…"
 
 
-def _ecrire_atomique(chemin: Path, contenu: str) -> None:
+def _ecrire_atomique(chemin: Path, contenu: Union[str, bytes]) -> None:
     """Écrit sans jamais laisser un fichier à moitié écrit (éditeur ouvert, iCloud…)."""
     chemin.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=chemin.parent, prefix=".orchestrateur-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(contenu)
+        with os.fdopen(fd, "wb") as f:
+            f.write(contenu.encode("utf-8") if isinstance(contenu, str) else contenu)
         os.replace(tmp, chemin)
     except BaseException:
         if os.path.exists(tmp):
@@ -228,7 +228,7 @@ def _ecrire_atomique(chemin: Path, contenu: str) -> None:
         raise
 
 
-def archiver(sortie: Path, rel: str, contenu: str) -> Path:
+def archiver(sortie: Path, rel: str, contenu: Union[str, bytes]) -> Path:
     """Range `contenu` (la version de `rel` qui était sur le Mac) dans Production/archives/,
     datée : « microtypographie-fr (2026-12-14 10h31).jsx ». Rien ne se perd."""
     dossier, nom = posixpath.split(rel)
@@ -468,6 +468,51 @@ async def reporter_dans_la_fiche(
 
 # --------------------------------------------------- outil → Production --
 
+SOURCE_DU_PDF = "#source"   # dans le manifeste : le texte dont ce PDF est tiré
+VERSION_DU_PDF = "1"        # à changer quand la mise en page change
+
+
+async def _exporter_les_pdf(db: AsyncSession, project: Project, sortie: Path, fichiers: list, manifeste: dict,
+                            archives: List[str]) -> Tuple[List[str], bool]:
+    """Les documents demandés en PDF (mise_en_page.py), à côté de leur .md, refaits quand
+    le texte change. Un PDF qu'il a signé ou annoté sur son Mac n'est jamais perdu."""
+    demandes = {t.id for t in (await db.execute(select(Task).where(Task.project_id == project.id))).unique().scalars()
+                if (t.task_metadata or {}).get("pdf")}
+    ecrits, gardes, change = [], set(), False
+
+    def intact(rel: str, cible: Path) -> bool:
+        return hashlib.sha256(cible.read_bytes()).hexdigest() == manifeste.get(rel)
+
+    for f in fichiers:
+        if f.task_id not in demandes or not f.path.endswith(".md"):
+            continue
+        from app.services.mise_en_page import fabriquer   # import circulaire sinon
+        rel = f"{safe_path(f.path)[:-3]}.pdf"
+        gardes.add(rel)
+        cible, source = sortie / rel, f"{VERSION_DU_PDF}:{_empreinte(f.content)}"
+        if cible.exists() and manifeste.get(rel + SOURCE_DU_PDF) == source:
+            continue
+        octets = await fabriquer(f.content)
+        if octets is None:
+            continue
+        if cible.exists() and not intact(rel, cible):
+            garde = archiver(sortie, rel, cible.read_bytes())
+            archives.append(f"{SORTIES}/{garde.relative_to(sortie).as_posix()}")
+        _ecrire_atomique(cible, octets)
+        manifeste[rel], manifeste[rel + SOURCE_DU_PDF] = hashlib.sha256(octets).hexdigest(), source
+        ecrits.append(f"{SORTIES}/{rel}")
+        change = True
+    # Renuméroté ou annulé : l'ancien PDF s'enlève (il se refait), sauf s'il y a touché
+    for cle in [k for k in manifeste if k.endswith(SOURCE_DU_PDF) and k[:-len(SOURCE_DU_PDF)] not in gardes]:
+        rel = cle[:-len(SOURCE_DU_PDF)]
+        if (sortie / rel).exists() and intact(rel, sortie / rel):
+            (sortie / rel).unlink()
+        manifeste.pop(cle)
+        manifeste.pop(rel, None)
+        change = True
+    return ecrits, change
+
+
 async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: SyncReport) -> None:
     fichiers = (await collect_project_files(db, project)).all
     if not fichiers:
@@ -515,7 +560,7 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
     # « 04-convocation… » et les deux restaient). Intact depuis notre écriture : rangé
     # dans archives/. Retouché sur le Mac : on n'y touche pas.
     actuels = {safe_path(f.path) for f in fichiers}
-    for rel in [k for k in manifeste if "#" not in k and k not in actuels]:
+    for rel in [k for k in manifeste if "#" not in k and k not in actuels and f"{k}{SOURCE_DU_PDF}" not in manifeste]:
         perime = (sortie / rel).resolve()
         if sortie.resolve() not in perime.parents:
             continue
@@ -532,6 +577,9 @@ async def _exporter(db: AsyncSession, project: Project, dossier: Path, report: S
         report.archived.append(f"{project.name} — {rel}")
         archives.append(f"{SORTIES}/{garde.relative_to(sortie).as_posix()}")
         change = True
+    pdf_ecrits, pdf_change = await _exporter_les_pdf(db, project, sortie, fichiers, manifeste, archives)
+    ecrits += pdf_ecrits
+    change = change or pdf_change
     if archives and not ecrits:
         from app.services.boite_projets import noter
         noter(project, "l'outil", "a rangé dans archives des fichiers remplacés", archives)

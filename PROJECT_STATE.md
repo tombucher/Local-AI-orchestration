@@ -1,6 +1,6 @@
 # 🚀 Orchestrateur IA — état du projet
 
-**Dernière mise à jour : 23 décembre 2026**
+**Dernière mise à jour : 24 décembre 2026**
 
 ## 📝 Ce que fait l'outil
 
@@ -31,6 +31,14 @@ L'outil de comptabilité de Tom (à part, sur son Mac) dépose `Compta AAAA.md` 
 ## 🗓 24 décembre 2026 (fin) — un remplacement dicté se fait au mot près
 
 « Remplace « A » par « B » », « écris « B » au lieu de « A » » (`remplacements.py`) : si la réponse ne contient que ça et que chaque texte se trouve une seule fois dans le document (ou « partout »), le code le fait, sans modèle. Pour un « s » oublié, le modèle avait aussi supprimé un titre et raccourci une phrase. Au moindre doute, la correction par blocs habituelle.
+
+## 🗓 24 décembre 2026 (nuit) — les documents en PDF
+
+« Fais le PDF du rapport et du budget » dans la conversation (`mise_en_page.py`), sans bouton ni modèle : A4 à côté du `.md`, montants alignés, tableaux entiers, place pour signer, points à compléter surlignés.
+
+- Refait quand le texte change (`task_metadata["pdf"]`, `_exporter_les_pdf`). Un PDF signé ou annoté sur le Mac part dans `archives/` avant d'être remplacé. Inscrit au manifeste : l'IA ne le relit pas comme un document déposé.
+- WeasyPrint dans l'image du serveur, polices dans `backend/app/polices` ; aucune adresse du document n'est chargée. **Après un `git pull`, reconstruire** : `docker compose up --build backend -d`.
+- 631 tests.
 
 ## 🗓 23 décembre 2026 — le café livre des documents justes (cas réel : une AG)
 

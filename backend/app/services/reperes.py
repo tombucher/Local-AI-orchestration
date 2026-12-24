@@ -301,6 +301,8 @@ async def _dire_les_taches(db: AsyncSession, taches: List[Task]) -> Tuple[str, L
         chemin = await boite.ou_trouver(db, projet, t.id) if t.status == TaskStatus.COMPLETED else None
         if chemin:
             message += f"\n\nLe fichier : `{chemin}`"
+            if (t.task_metadata or {}).get("pdf") and chemin.endswith(".md"):
+                message += f"\n\nEn PDF : `{chemin[:-3]}.pdf`"
     return message, [*map(vers_tache, taches), *map(vers_projet, projets.values())][:MAX_LIENS]
 
 

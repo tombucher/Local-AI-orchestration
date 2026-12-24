@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     libffi-dev \
     postgresql-client \
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Copier requirements (dev : + outils de test)
@@ -51,6 +52,7 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     libffi-dev \
     postgresql-client \
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Créer un utilisateur non-root

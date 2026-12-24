@@ -31,6 +31,7 @@ from app.services import boite_projets as boite
 from app.services import calendrier
 from app.services import cafe
 from app.services import compta
+from app.services import mise_en_page
 from app.services import reperes
 
 logger = logging.getLogger(__name__)
@@ -618,7 +619,9 @@ async def parler(db: AsyncSession, user_id: int, texte: str, reponse: Optional[s
     await _ajouter(journee, "tom", texte or LIBELLES_BOUTONS[reponse])
 
     # « Où est ce projet ? », « sur quoi tu travailles ? » : le code sait, et donne le lien
-    repere = await reperes.repondre(db, user_id, texte, avant) if texte and reponse is None else None
+    repere = None
+    if texte and reponse is None:
+        repere = await mise_en_page.repondre(db, user_id, texte, avant) or await reperes.repondre(db, user_id, texte, avant)
     if repere is not None:
         await _ajouter(journee, "assistant", repere[0], liens=repere[1] or None)
         await db.flush()
